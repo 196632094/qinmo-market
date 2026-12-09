@@ -1,0 +1,32 @@
+# Dependencies
+node_modules/
+server/node_modules/
+
+# Build output
+dist/
+
+# Runtime data and local credentials
+server/data.json
+server/analytics.json
+server/admin.json
+server/admin-credentials.txt
+server/uploads/
+
+# Environment and logs
+.env
+.env.*
+!.env.example
+*.log
+
+# Isolated visual preview data
+.preview/
+
+# OS / editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Local tooling data and archives
+.opencode/
+*.zip

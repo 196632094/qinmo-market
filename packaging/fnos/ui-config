@@ -1,0 +1,13 @@
+{
+  ".url": {
+    "xun-resource-hub.Application": {
+      "title": "沁沫市场",
+      "icon": "images/icon_{0}.png",
+      "type": "url",
+      "protocol": "http",
+      "port": "18735",
+      "url": "/",
+      "allUsers": false
+    }
+  }
+}

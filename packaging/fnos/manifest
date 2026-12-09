@@ -1,0 +1,14 @@
+appname=xun-resource-hub
+version=1.0.3
+display_name=沁沫市场
+desc=在 NAS 上自建应用资源目录，管理安装包、历史版本、投稿与下载权限。
+platform=x86
+os_min_version=1.2.0
+source=thirdparty
+maintainer=沁沫市场
+distributor=沁沫市场
+desktop_uidir=ui
+desktop_applaunchname=xun-resource-hub.Application
+service_port=18735
+checkport=true
+changelog=优化电脑端应用转场，加入背景下沉、高斯模糊与详情分层进出。
