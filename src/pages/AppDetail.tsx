@@ -337,7 +337,7 @@ const AppDetail: React.FC = () => {
       className={`relative min-h-[100dvh] pb-20 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
     >
       {/* Mobile Header */}
-      <div data-detail-reveal="heading" className={`sticky top-0 backdrop-blur-sm z-10 px-4 h-14 flex items-center justify-between border-b border-gray-100 dark:border-gray-800 md:hidden ${enableApiBackground ? 'bg-white/80 dark:bg-gray-900/80' : 'bg-white/90 dark:bg-gray-900/90'}`}>
+      <div data-detail-reveal="heading" className={`sticky top-0 backdrop-blur-sm z-10 px-4 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center justify-between border-b border-gray-100 dark:border-gray-800 md:hidden ${enableApiBackground ? 'bg-white/80 dark:bg-gray-900/80' : 'bg-white/90 dark:bg-gray-900/90'}`}>
         <button type="button" onClick={handleBack} className="icon-button" aria-label="返回上一页">
           <ArrowLeft className="w-6 h-6" />
         </button>
@@ -754,7 +754,7 @@ const AppDetail: React.FC = () => {
               onClick={closeImagePreview}
           >
               {/* Toolbar */}
-              <div className="absolute top-0 left-0 right-0 p-4 flex justify-between items-center z-20 bg-gradient-to-b from-gray-950/50 to-transparent" onClick={(e) => e.stopPropagation()}>
+              <div className="absolute top-0 left-0 right-0 px-4 pb-4 pt-[calc(1rem+env(safe-area-inset-top))] flex justify-between items-center z-20 bg-gradient-to-b from-gray-950/50 to-transparent" onClick={(e) => e.stopPropagation()}>
                   <span className="text-white/80 text-sm">
                     {previewCount > 1 ? `${(previewIndex ?? 0) + 1} / ${previewCount} · 左右滑动切换` : '点击背景关闭'}
                   </span>

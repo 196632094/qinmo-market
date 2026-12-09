@@ -23,8 +23,9 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, searchTerm = '', se
   const showAdminLink = settings.showAdminLink !== false;
 
   return (
-    <header className="sticky top-0 z-50 border-b border-gray-100/80 bg-white/90 px-4 pb-3 pt-3 shadow-sm backdrop-blur-xl transition-colors duration-300 dark:border-gray-800 dark:bg-gray-900/90">
-      <div className="flex h-10 items-center justify-between gap-2">
+    <>
+      <header className="sticky top-0 z-50 border-b border-gray-100/80 bg-white/90 px-4 pb-3 pt-[calc(0.75rem+env(safe-area-inset-top))] shadow-sm backdrop-blur-xl transition-colors duration-300 dark:border-gray-800 dark:bg-gray-900/90">
+        <div className="flex h-10 items-center justify-between gap-2">
         <button
           type="button"
           onClick={() => navigate('/')}
@@ -57,9 +58,11 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, searchTerm = '', se
           )}
         </div>
       </div>
+      </header>
 
+      {/* 搜索框放在吸顶栏外面：随页面滚走，不占用固定高度 */}
       {onSearch && (
-        <div className="relative mt-3">
+        <div className="relative mx-4 mt-3">
           <label htmlFor="mobile-app-search" className="sr-only">搜索应用</label>
           <input
             id="mobile-app-search"
@@ -72,7 +75,7 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, searchTerm = '', se
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
         </div>
       )}
-    </header>
+    </>
   );
 };
 

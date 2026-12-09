@@ -277,7 +277,8 @@ const Home: React.FC = () => {
 
   return (
     <PageTransition className={`min-h-[100dvh] transition-colors duration-300 pb-10 md:pb-0 flex flex-col md:flex-row ${enableApiBackground ? '' : 'app-shell'}`}>
-      <div className="md:hidden">
+      {/* contents：不生成盒子，避免 sticky 导航栏被父容器高度限制而无法吸顶 */}
+      <div className="contents md:hidden">
          <Navbar onSearch={setSearchTerm} onUpload={() => setShowSubmission(true)} searchTerm={searchTerm} settings={siteSettings} />
       </div>
 
@@ -461,7 +462,9 @@ const Home: React.FC = () => {
       )}
 
       {/* Mobile Categories (Hidden on Desktop) */}
-      <div className="scrollbar-hide -mx-5 mt-5 flex flex-nowrap gap-2.5 overflow-x-auto px-5 pb-2 md:hidden">
+      <div className="scrollbar-hide -mx-5 mt-5 flex flex-nowrap overflow-x-auto px-10 pb-2 md:hidden">
+        {/* mx-auto：标签放得下时整体居中，放不下时自动退回左对齐并可横向滚动 */}
+        <div className="mx-auto flex flex-nowrap gap-2.5">
         {categories.map(cat => {
           const active = activeCategory === cat.name;
           return (
@@ -478,6 +481,7 @@ const Home: React.FC = () => {
             </motion.button>
           );
         })}
+        </div>
       </div>
 
       {/* App Grid */}

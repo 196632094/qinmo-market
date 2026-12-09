@@ -81,7 +81,8 @@ body {
   min-width: 320px;
   min-height: 100dvh;
   margin: 0;
-  overflow-x: hidden;
+  /* clip 不会把 body 变成滚动容器，hidden 会导致 position: sticky 失效 */
+  overflow-x: clip;
   background-color: var(--page-bg);
   font-family: theme('fontFamily.sans');
   -webkit-font-smoothing: antialiased;
@@ -101,11 +102,8 @@ html.dark body {
   background-color: #0f172a;
 }
 
-button,
-a,
-input,
-select,
-textarea {
+/* 移动端点击时的灰色/蓝色高亮块会在所有可点元素上闪现，统一关掉 */
+* {
   -webkit-tap-highlight-color: transparent;
 }
 
