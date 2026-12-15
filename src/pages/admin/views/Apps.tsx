@@ -7,29 +7,40 @@ import AppModal from '../components/AppModal';
 import { motion, AnimatePresence } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
 import DownloadPasswordForm, { type DownloadPasswordSelection } from '../components/DownloadPasswordForm';
+import ListModeToggle from '../components/ListModeToggle';
+import { buildCategoryTree, flattenCategoryTree } from '../../../utils/categories';
+import { useInfiniteScroll, useListMode } from '../../../utils/listMode';
+import { normalizePlatform, PLATFORM_FILTERS } from '../../../utils/platforms';
+
+const easeOut = [0.22, 1, 0.36, 1] as const;
 
 const Apps: React.FC = () => {
   const { apps, categories, deleteApp, toggleAppVisibility } = useAdmin();
   
   const [search, setSearch] = useState('');
   const [filterCategory, setFilterCategory] = useState('All');
+  const [filterPlatform, setFilterPlatform] = useState('All');
   const [selectedApps, setSelectedApps] = useState<number[]>([]);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<AppData | null>(null);
   const [passwordSelection, setPasswordSelection] = useState<DownloadPasswordSelection | null>(null);
+  const [listMode, setListMode] = useListMode('xun_apps_list_mode');
   
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
+
+  const categoryOptions = useMemo(() => flattenCategoryTree(buildCategoryTree(categories)), [categories]);
 
   // Filter Logic
   const filteredApps = useMemo(() => {
     return apps.filter(app => {
       const matchesSearch = app.name.toLowerCase().includes(search.toLowerCase());
       const matchesCategory = filterCategory === 'All' || app.category === filterCategory;
-      return matchesSearch && matchesCategory;
+      const matchesPlatform = filterPlatform === 'All' || normalizePlatform(app.platform) === filterPlatform;
+      return matchesSearch && matchesCategory && matchesPlatform;
     });
-  }, [apps, search, filterCategory]);
+  }, [apps, search, filterCategory, filterPlatform]);
 
   const totalPages = Math.ceil(filteredApps.length / itemsPerPage);
 
@@ -44,6 +55,13 @@ const Apps: React.FC = () => {
     const startIndex = (currentPage - 1) * itemsPerPage;
     return filteredApps.slice(startIndex, startIndex + itemsPerPage);
   }, [filteredApps, currentPage]);
+
+  const { visible, sentinel, hasMore } = useInfiniteScroll(
+    filteredApps.length,
+    listMode === 'scroll',
+    `${search}|${filterCategory}|${filterPlatform}`,
+  );
+  const displayedApps = listMode === 'scroll' ? filteredApps.slice(0, visible) : paginatedApps;
 
   const handleEdit = (app: AppData) => {
     setEditingApp(app);
@@ -91,7 +109,7 @@ const Apps: React.FC = () => {
     <div className="space-y-6">
       {/* Header Actions */}
       <div className="flex flex-col md:flex-row justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
-        <div className="flex flex-1 flex-col gap-2 sm:flex-row">
+        <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap">
           <div className="relative flex-1 max-w-xs">
             <Search className="absolute left-3 top-2.5 text-gray-400 w-4 h-4" />
             <input 
@@ -108,8 +126,18 @@ const Apps: React.FC = () => {
             onChange={e => { setFilterCategory(e.target.value); setCurrentPage(1); }}
           >
             <option value="All">全部分类</option>
-            {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+            {categoryOptions.map(c => <option key={c.id} value={c.name}>{c.depth > 0 ? `${'　'.repeat(c.depth)}└ ${c.name}` : c.name}</option>)}
           </select>
+          <select
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/50 dark:border-gray-600 dark:bg-gray-700 sm:w-auto"
+            value={filterPlatform}
+            onChange={e => { setFilterPlatform(e.target.value); setCurrentPage(1); }}
+            aria-label="按系统筛选"
+          >
+            <option value="All">全部系统</option>
+            {PLATFORM_FILTERS.filter(item => item.value !== '全部').map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
+          </select>
+          <ListModeToggle mode={listMode} onChange={setListMode} />
         </div>
         <div className="flex flex-wrap gap-2">
           {selectedApps.length > 0 && (
@@ -163,8 +191,14 @@ const Apps: React.FC = () => {
             </tr>
           </thead>
           <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-            {paginatedApps.map(app => (
-              <tr key={app.id} className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors group ${!app.isVisible ? 'opacity-60 grayscale' : ''}`}>
+            {displayedApps.map(app => (
+              <motion.tr
+                key={app.id}
+                initial={{ opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ duration: 0.22, ease: easeOut }}
+                className={`hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors group ${!app.isVisible ? 'opacity-60 grayscale' : ''}`}
+              >
                 <td className="px-6 py-4">
                   <input 
                     type="checkbox" 
@@ -235,7 +269,7 @@ const Apps: React.FC = () => {
                     </motion.button>
                   </div>
                 </td>
-              </tr>
+              </motion.tr>
             ))}
             {filteredApps.length === 0 && (
                <tr><td colSpan={6} className="px-6 py-10 text-center text-gray-400">没有找到相关应用</td></tr>
@@ -244,16 +278,24 @@ const Apps: React.FC = () => {
         </table>
       </div>
 
-      <Pagination 
-        currentPage={currentPage} 
-        totalPages={totalPages} 
-        onPageChange={setCurrentPage} 
-      />
+      {listMode === 'page' && (
+        <Pagination 
+          currentPage={currentPage} 
+          totalPages={totalPages} 
+          onPageChange={setCurrentPage} 
+        />
+      )}
 
       {/* Mobile Card View */}
       <div className="md:hidden space-y-4">
-        {paginatedApps.map(app => (
-          <div key={app.id} className="bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 flex items-center gap-4">
+        {displayedApps.map(app => (
+          <motion.div
+            key={app.id}
+            initial={{ opacity: 0, y: 8 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.22, ease: easeOut }}
+            className="bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700 flex items-center gap-4"
+          >
             <button
               type="button"
               onClick={() => toggleSelection(app.id)}
@@ -292,12 +334,24 @@ const Apps: React.FC = () => {
                 </motion.button>
               </div>
             </div>
-          </div>
+          </motion.div>
         ))}
         {filteredApps.length === 0 && (
           <div className="surface-panel py-12 text-center text-gray-400">没有找到相关应用</div>
         )}
       </div>
+
+      {/* 滚动加载的触底提示 */}
+      {listMode === 'scroll' && filteredApps.length > 0 && (
+        <div ref={sentinel} className="py-4 text-center text-xs text-gray-400">
+          {hasMore ? (
+            <span className="inline-flex items-center gap-2">
+              <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary" />
+              正在加载更多（已显示 {displayedApps.length} / {filteredApps.length}）
+            </span>
+          ) : `已显示全部 ${filteredApps.length} 个应用`}
+        </div>
+      )}
 
       {/* Modal */}
       <AppModal 

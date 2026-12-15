@@ -1,6 +1,6 @@
 import React, { useEffect } from 'react';
 import axios from 'axios';
-import { getApiUrl, getAssetUrl } from '../utils/api';
+import { appPath, getApiUrl, getAssetUrl } from '../utils/api';
 import { SITE_NAME } from '../utils/siteBrand';
 import { SiteSettings } from '../types';
 
@@ -14,7 +14,7 @@ const SiteMetaManager: React.FC = () => {
 
         // Update Title
         // 只在首页接管标题，详情页的标题由 AppDetail 按应用名设置
-        if (window.location.pathname === '/') {
+        if (window.location.pathname === appPath('/')) {
           document.title = settings.title || SITE_NAME;
         }
 

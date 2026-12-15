@@ -1,44 +1,63 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { createPortal } from 'react-dom';
 import { Category } from '../../../types';
 import { X } from 'lucide-react';
 import axios from 'axios';
 import { useAdmin } from '../context/AdminContext';
 import { getApiUrl } from '../../../utils/api';
+import { buildCategoryTree, CategoryNode, flattenCategoryTree } from '../../../utils/categories';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface CategoryModalProps {
   isOpen: boolean;
   onClose: () => void;
   initialData: Category | null;
+  defaultParentId?: number | null;
 }
 
 const API_URL = getApiUrl();
 
-const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, initialData }) => {
-  const { getAuthHeader, fetchCategories } = useAdmin();
+const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, initialData, defaultParentId }) => {
+  const { getAuthHeader, fetchCategories, categories } = useAdmin();
   const [name, setName] = useState('');
   const [sort, setSort] = useState(0);
+  const [parentId, setParentId] = useState<number | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
+
+  // 可选的上级分类：排除自己和自己的后代，并且只允许到二级（三级分类不能再有下级）
+  const parentOptions = useMemo(() => {
+    const flat = flattenCategoryTree(buildCategoryTree(categories));
+    if (!initialData) return flat.filter(category => category.depth < 2);
+    const blocked = new Set<string>();
+    const collect = (nodes: CategoryNode[]) => nodes.forEach(node => {
+      blocked.add(String(node.id));
+      collect(node.children);
+    });
+    const self = flat.find(category => String(category.id) === String(initialData.id));
+    if (self) collect([self]);
+    return flat.filter(category => category.depth < 2 && !blocked.has(String(category.id)));
+  }, [categories, initialData]);
 
   useEffect(() => {
     if (initialData) {
       setName(initialData.name);
       setSort(initialData.sort || 0);
+      setParentId(initialData.parentId ?? null);
     } else {
       setName('');
       setSort(0);
+      setParentId(defaultParentId ?? null);
     }
-  }, [initialData, isOpen]);
+  }, [initialData, isOpen, defaultParentId]);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     setIsSubmitting(true);
     try {
       if (initialData) {
-        await axios.put(`${API_URL}/categories/${initialData.id}`, { name, sort }, getAuthHeader());
+        await axios.put(`${API_URL}/categories/${initialData.id}`, { name, sort, parentId }, getAuthHeader());
       } else {
-        await axios.post(`${API_URL}/categories`, { name, sort }, getAuthHeader());
+        await axios.post(`${API_URL}/categories`, { name, sort, parentId }, getAuthHeader());
       }
       await fetchCategories();
       onClose();
@@ -88,6 +107,23 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, initialD
                     placeholder="例如：游戏、工具"
                   />
                 </div>
+
+                <div>
+                  <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">上级分类</label>
+                  <select
+                    value={parentId ?? ''}
+                    onChange={e => setParentId(e.target.value === '' ? null : Number(e.target.value))}
+                    className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
+                  >
+                    <option value="">无（顶级分类）</option>
+                    {parentOptions.map(category => (
+                      <option key={category.id} value={category.id}>
+                        {category.depth > 0 ? `${'　'.repeat(category.depth)}└ ${category.name}` : category.name}
+                      </option>
+                    ))}
+                  </select>
+                  <p className="mt-1 text-xs text-gray-500">最多支持三级分类，例如：操作系统 → Windows / 苹果 / 安卓</p>
+                </div>
                 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">排序权重 (越大越靠前)</label>
@@ -116,7 +152,7 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, initialD
                 <motion.button 
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.95 }}
-                  type="submit"
+                  type="submit" 
                   form="categoryForm"
                   disabled={isSubmitting}
                   className="flex-1 px-4 py-2 rounded-xl bg-primary text-white font-medium hover:bg-primary/90 transition-colors shadow-lg shadow-primary/30 disabled:opacity-50"

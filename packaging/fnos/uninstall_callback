@@ -1,0 +1,25 @@
+#!/bin/bash
+set -euo pipefail
+
+[[ "${wizard_data_action:-keep}" == delete ]] || exit 0
+
+cleanup_error() {
+    echo "沁沫市场未能清除数据：$1" >&2
+    exit 1
+}
+
+appname=com.qinmo.market
+[[ "${TRIM_APP_STATUS:-}" == UNINSTALL && "${TRIM_APPNAME:-}" == "$appname" ]] ||
+    cleanup_error "卸载环境不正确。"
+
+state="${TRIM_PKGVAR:-}"
+[[ "$state" == /* ]] || cleanup_error "应用数据路径无效。"
+[[ -e "$state" || -L "$state" ]] || exit 0
+state="$(realpath -e -- "$state")" || cleanup_error "无法解析应用数据路径。"
+[[ -d "$state" && "${state##*/}" == "$appname" ]] ||
+    cleanup_error "路径不属于沁沫市场的数据目录。"
+
+data="$state/data"
+[[ ! -L "$data" ]] || cleanup_error "数据子目录是符号链接。"
+rm -rf --one-file-system -- "$data"
+rm -f -- "$state/site.log" "$state/site.log.1"

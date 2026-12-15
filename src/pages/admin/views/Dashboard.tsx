@@ -20,17 +20,29 @@ const StatCard: React.FC<{ title: string; value: number; icon: React.ElementType
   </motion.div>
 );
 
+const formatIp = (ip?: string | null) => ip && ip !== '0.0.0.0' ? ip : '未获取';
+
+// 加载中显示转圈，避免数据直接突显
+const LoadingRow: React.FC = () => (
+  <div className="flex items-center justify-center gap-2 text-gray-400" role="status">
+    <span className="h-5 w-5 animate-spin rounded-full border-2 border-primary/20 border-t-primary" />
+    <span className="text-sm">正在加载...</span>
+  </div>
+);
+
 const Dashboard: React.FC = () => {
   const { 
     downloadsTotal, visitsTotal, 
     downloadsList, visitsList,
     downloadsPage,
     visitsPage,
+    visitsTotalPages,
+    downloadsLoading, visitsLoading,
     fetchDownloads, fetchVisits
   } = useAdmin();
 
   const formatLocation = (loc: string) => {
-    if (!loc || loc === 'Unknown') return 'Unknown';
+    if (!loc || loc === 'Unknown') return '归属地未知';
     
     try {
         // Check for Intl support
@@ -94,11 +106,14 @@ const Dashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                {Array.isArray(downloadsList) && downloadsList.map((d, i) => (
+                {downloadsLoading && (
+                  <tr><td colSpan={5} className="px-6 py-12"><LoadingRow /></td></tr>
+                )}
+                {!downloadsLoading && Array.isArray(downloadsList) && downloadsList.map((d, i) => (
                   <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
                     <td className="px-6 py-4 font-medium text-gray-800 dark:text-white">{d.appName}</td>
                     <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
-                        <div>{d.ip}</div>
+                        <div>{formatIp(d.ip)}</div>
                         <div className="text-xs text-gray-400">{formatLocation(d.location)}</div>
                     </td>
                     <td className="px-6 py-4 text-gray-500 dark:text-gray-400 text-xs">{new Date(d.time).toLocaleString()}</td>
@@ -112,7 +127,7 @@ const Dashboard: React.FC = () => {
                       </td>
                     </tr>
                 ))}
-                {downloadsList.length === 0 && (
+                {!downloadsLoading && downloadsList.length === 0 && (
                   <tr><td colSpan={5} className="px-6 py-12 text-center text-gray-400">暂无下载记录</td></tr>
                 )}
               </tbody>
@@ -163,11 +178,14 @@ const Dashboard: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-100 dark:divide-gray-700">
-                {Array.isArray(visitsList) && visitsList.map((v, i) => (
+                {visitsLoading && (
+                  <tr><td colSpan={5} className="px-6 py-12"><LoadingRow /></td></tr>
+                )}
+                {!visitsLoading && Array.isArray(visitsList) && visitsList.map((v, i) => (
                   <tr key={i} className="hover:bg-gray-50 dark:hover:bg-gray-700/50 transition-colors">
-                    <td className="px-6 py-4 font-medium text-gray-800 dark:text-white truncate max-w-[100px]">{v.path}</td>
+                    <td className="px-6 py-4 font-medium text-gray-800 dark:text-white truncate max-w-[100px]" title={v.path}>{v.path === '/' ? '首页' : v.path}</td>
                     <td className="px-6 py-4 text-gray-500 dark:text-gray-400">
-                        <div>{v.ip}</div>
+                        <div>{formatIp(v.ip)}</div>
                         <div className="text-xs text-gray-400">{formatLocation(v.location)}</div>
                     </td>
                     <td className="px-6 py-4 text-gray-500 dark:text-gray-400 text-xs">{new Date(v.time).toLocaleString()}</td>
@@ -181,7 +199,7 @@ const Dashboard: React.FC = () => {
                       </td>
                     </tr>
                 ))}
-                {visitsList.length === 0 && (
+                {!visitsLoading && visitsList.length === 0 && (
                   <tr><td colSpan={5} className="px-6 py-12 text-center text-gray-400">暂无访问记录</td></tr>
                 )}
               </tbody>
@@ -203,7 +221,7 @@ const Dashboard: React.FC = () => {
               <motion.button 
                 whileHover={{ scale: 1.05 }}
                 whileTap={{ scale: 0.95 }}
-                disabled={visitsList.length < 30}
+                disabled={visitsPage >= visitsTotalPages}
                 onClick={() => fetchVisits(visitsPage + 1)}
                 className="px-3 py-1 text-xs rounded-lg border border-gray-200 dark:border-gray-600 disabled:opacity-50 hover:bg-gray-50 dark:hover:bg-gray-700 transition-colors"
               >

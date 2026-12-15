@@ -2,8 +2,10 @@ import React, { useEffect, useId, useMemo, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import { FileBox, Image as ImageIcon, Info, Send, Upload, X } from 'lucide-react';
 import axios from 'axios';
-import { Category } from '../types';
+import { Category, type Platform } from '../types';
 import { getApiUrl } from '../utils/api';
+import { detectPlatformFromName, PACKAGE_ACCEPT } from '../utils/platforms';
+import PlatformPicker from './PlatformPicker';
 import { useToast } from './Toast';
 
 interface SubmissionModalProps {
@@ -162,11 +164,13 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
                       {categories.filter(item => item.name !== '全部').map(item => <option key={item.id} value={item.name}>{item.name}</option>)}
                     </select>
                   </label>
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">运行平台
-                    <select className={`${INPUT_CLASS} mt-1.5`} value={form.platform} onChange={event => { update('platform', event.target.value); setPackageFile(null); }}>
-                      <option value="Android">Android 手机</option>
-                      <option value="PC">Windows 电脑</option>
-                    </select>
+                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300 sm:col-span-2">运行平台
+                    <PlatformPicker
+                      value={form.platform as Platform}
+                      onChange={platform => { update('platform', platform); setPackageFile(null); }}
+                      className="mt-1.5"
+                      ariaLabel="运行平台"
+                    />
                   </label>
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300">版本号 <span className="text-red-500">*</span>
                     <input className={`${INPUT_CLASS} mt-1.5`} required maxLength={30} value={form.version} onChange={event => update('version', event.target.value)} placeholder="例如：2.4.0" />
@@ -198,12 +202,17 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
 
                   <div>
                     <span className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">安装包 <span className="text-red-500">*</span></span>
-                    <input id={`${uid}-package`} type="file" accept={form.platform === 'PC' ? '.exe,.msi,.zip,.7z,.rar' : '.apk'} className="sr-only" onChange={event => setPackageFile(event.target.files?.[0] || null)} />
+                    <input id={`${uid}-package`} type="file" accept={PACKAGE_ACCEPT} className="sr-only" onChange={event => {
+                      const file = event.target.files?.[0] || null;
+                      setPackageFile(file);
+                      // 选了安装包就按扩展名自动标记系统
+                      if (file) update('platform', detectPlatformFromName(file.name));
+                    }} />
                     <label htmlFor={`${uid}-package`} className="flex min-h-32 cursor-pointer items-center gap-4 rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 transition-colors hover:border-primary/50 hover:bg-primary/5 dark:border-gray-600 dark:bg-gray-800">
                       <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><FileBox className="h-6 w-6" /></span>
                       <span className="min-w-0 flex-1">
                         <span className="block truncate text-sm font-semibold text-gray-800 dark:text-gray-200">{packageFile ? packageFile.name : '选择安装包'}</span>
-                        <span className="mt-1 block text-xs text-gray-400">{packageFile ? formatFileSize(packageFile.size) : form.platform === 'PC' ? 'EXE / MSI / ZIP / 7Z / RAR' : 'Android APK 文件'}</span>
+                        <span className="mt-1 block text-xs text-gray-400">{packageFile ? formatFileSize(packageFile.size) : 'APK / IPA / EXE / MSI / DMG / DEB 等安装包'}</span>
                       </span>
                     </label>
                   </div>

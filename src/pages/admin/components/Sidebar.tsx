@@ -2,7 +2,7 @@ import React from 'react';
 import { motion } from 'framer-motion';
 import { 
   LayoutGrid, Layers, Image as ImageIcon, MessageSquare, 
-  Bell, FileText, Settings, LogOut, BarChart3, Moon, Sun, Home, ShieldCheck
+  Bell, FileText, Settings, LogOut, BarChart3, Moon, Sun, Home, ShieldCheck, Inbox
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { useBackground } from '../../../components/BackgroundProvider';
@@ -21,6 +21,7 @@ interface SidebarProps {
 const menuItems = [
   { id: 'analytics', label: '数据概览', icon: BarChart3 },
   { id: 'apps', label: '应用管理', icon: LayoutGrid },
+  { id: 'drafts', label: '草稿箱', icon: Inbox },
   { id: 'categories', label: '分类管理', icon: Layers },
   { id: 'banners', label: '轮播管理', icon: ImageIcon },
   { id: 'comments', label: '评论管理', icon: MessageSquare },

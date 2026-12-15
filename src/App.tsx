@@ -9,6 +9,8 @@ import { BackgroundProvider } from './components/BackgroundProvider';
 import SiteMetaManager from './components/SiteMetaManager';
 import AccessGate from './components/AccessGate';
 import { DownloadProvider } from './components/DownloadProvider';
+import { CatalogFilterProvider } from './context/CatalogFilterContext';
+import { appBasePath } from './utils/api';
 
 function App() {
   return (
@@ -19,10 +21,12 @@ function App() {
             <DownloadProvider>
               <BackgroundProvider>
                 <SiteMetaManager />
-                <Router>
-                  <ScrollToTop />
-                  <BackToTop />
-                  <AnimatedRoutes />
+                <Router basename={appBasePath}>
+                  <CatalogFilterProvider>
+                    <ScrollToTop />
+                    <BackToTop />
+                    <AnimatedRoutes />
+                  </CatalogFilterProvider>
                 </Router>
               </BackgroundProvider>
             </DownloadProvider>

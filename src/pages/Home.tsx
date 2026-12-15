@@ -1,19 +1,130 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import axios from 'axios';
 import { AppData, Category, Banner, Notice, SiteSettings } from '../types';
 import AppCard from '../components/AppCard';
 import Navbar from '../components/Navbar';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
-import { ChevronLeft, ChevronRight, Megaphone, Upload, Search, Monitor, Settings, Info, Moon, Sun } from 'lucide-react';
+import { ChevronLeft, ChevronRight, ChevronDown, Megaphone, Upload, Search, Monitor, Settings, Info, Moon, Sun, PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getApiUrl, getAssetUrl } from '../utils/api';
 import { SITE_ICON, SITE_NAME } from '../utils/siteBrand';
 import { AppCardSkeleton } from '../components/Skeleton';
 import { PageTransition } from '../components/PageTransition';
 import SubmissionModal from '../components/SubmissionModal';
+import FilterModal from '../components/FilterModal';
 import { useBackground } from '../components/BackgroundProvider';
 import { useTheme } from '../context/ThemeContext';
 import { useAdminRoute } from '../context/AdminRouteContext';
+import { useCatalogFilter } from '../context/CatalogFilterContext';
+import { buildCategoryTree, categoryAncestors, type CategoryNode } from '../utils/categories';
+
+const SIDEBAR_COLLAPSED_KEY = 'xun_sidebar_collapsed';
+const easeOut = [0.22, 1, 0.36, 1] as const;
+// 侧边栏收放时文字只做透明度过渡，配合宽度动画，不位移不闪现
+const labelClass = (collapsed: boolean) =>
+  `whitespace-nowrap transition-opacity duration-200 ${collapsed ? 'opacity-0' : 'opacity-100'}`;
+
+// 分类标签行：顶级一行，选中的上级分类的子分类再各占一行，最多三级；统一靠左对齐
+const CategoryChipRow: React.FC<{
+  layoutId: string;
+  items: { id: number; name: string }[];
+  activeCategory: string;
+  onSelect: (name: string) => void;
+  className?: string;
+  size?: 'md' | 'sm';
+}> = ({ layoutId, items, activeCategory, onSelect, className = '', size = 'md' }) => (
+  <div className={`scrollbar-hide flex flex-nowrap overflow-x-auto px-5 pb-2 md:hidden ${className}`}>
+    <div className="flex flex-nowrap gap-2.5">
+      {items.map(cat => {
+        const active = activeCategory === cat.name;
+        return (
+          <motion.button
+            type="button"
+            key={cat.id}
+            onClick={() => onSelect(cat.name)}
+            whileTap={{ scale: 0.94 }}
+            className={`relative isolate shrink-0 whitespace-nowrap rounded-full border font-medium transition-colors ${size === 'sm' ? 'px-3 py-1.5 text-xs' : 'px-4 py-2 text-sm'} ${active ? 'border-primary text-white shadow-soft' : 'border-gray-100 bg-white text-gray-600 hover:border-primary/25 hover:text-primary dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
+            aria-pressed={active}
+          >
+            {active && <motion.span layoutId={layoutId} className="absolute inset-0 -z-10 rounded-full bg-primary" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
+            <span>{cat.name}</span>
+          </motion.button>
+        );
+      })}
+    </div>
+  </div>
+);
+
+// 桌面侧边栏的分类节点：子分类默认收起，只有点箭头才展开；文字随侧边栏收放淡入淡出
+const SidebarCategory: React.FC<{
+  node: CategoryNode;
+  activeCategory: string;
+  expandedIds: string[];
+  collapsed: boolean;
+  onSelect: (node: CategoryNode) => void;
+  onToggle: (id: string) => void;
+}> = ({ node, activeCategory, expandedIds, collapsed, onSelect, onToggle }) => {
+  const active = activeCategory === node.name;
+  const hasChildren = node.children.length > 0;
+  const expanded = expandedIds.includes(String(node.id));
+
+  return (
+    <div>
+      <div className="relative flex items-center">
+        <motion.button
+          type="button"
+          whileTap={{ scale: 0.98 }}
+          onClick={() => onSelect(node)}
+          aria-pressed={active}
+          title={collapsed ? node.name : undefined}
+          style={{ paddingLeft: collapsed ? 16 : 16 + node.depth * 18, paddingRight: collapsed ? 16 : 36 }}
+          className={`relative isolate flex flex-1 items-center gap-3 rounded-xl py-3 text-left font-medium transition-[padding,background-color,color] duration-300 ease-out ${node.depth > 0 ? 'text-sm' : ''} ${active ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
+        >
+          {active && <motion.span layoutId="desktop-category-active" className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-soft" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
+          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
+          <span className={labelClass(collapsed)}>{node.name}</span>
+        </motion.button>
+        {hasChildren && (
+          <button
+            type="button"
+            onClick={() => onToggle(String(node.id))}
+            aria-expanded={expanded}
+            aria-label={`${expanded ? '收起' : '展开'}「${node.name}」的子分类`}
+            tabIndex={collapsed ? -1 : undefined}
+            className={`absolute right-1.5 z-10 rounded-lg p-1.5 text-gray-400 transition-opacity duration-200 hover:bg-gray-100 hover:text-primary dark:hover:bg-gray-700 ${collapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+          >
+            <ChevronDown className={`h-4 w-4 transition-transform duration-200 ${expanded ? 'rotate-180' : ''}`} />
+          </button>
+        )}
+      </div>
+      <AnimatePresence initial={false}>
+        {!collapsed && hasChildren && expanded && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: 'auto', opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={{ duration: 0.24, ease: easeOut }}
+            className="overflow-hidden"
+          >
+            <div className="mt-1 space-y-1">
+              {node.children.map(child => (
+                <SidebarCategory
+                  key={child.id}
+                  node={child}
+                  activeCategory={activeCategory}
+                  expandedIds={expandedIds}
+                  collapsed={collapsed}
+                  onSelect={onSelect}
+                  onToggle={onToggle}
+                />
+              ))}
+            </div>
+          </motion.div>
+        )}
+      </AnimatePresence>
+    </div>
+  );
+};
 
 const variants = {
   enter: (direction: number) => ({
@@ -35,7 +146,6 @@ const variants = {
 const globalAppsCache: { [key: string]: AppData[] } = {};
 // 分类标签也用模块级缓存，避免每次返回首页都空白等接口
 let globalCategoriesCache: Category[] = [];
-let globalActiveCategory = '全部';
 let globalBannersCache: Banner[] = [];
 let globalBannersLoaded = false;
 let globalNoticesCache: Notice[] = [];
@@ -51,12 +161,13 @@ try {
   }
   const savedCats = sessionStorage.getItem('yysc_cats_cache');
   if (savedCats) globalCategoriesCache = JSON.parse(savedCats);
-  const savedActive = sessionStorage.getItem('yysc_active_cat');
-  if (savedActive) globalActiveCategory = savedActive;
   const savedBanners = sessionStorage.getItem('yysc_banners_cache');
   if (savedBanners) globalBannersCache = JSON.parse(savedBanners);
   const savedNotices = sessionStorage.getItem('yysc_notices_cache');
   if (savedNotices) globalNoticesCache = JSON.parse(savedNotices);
+  // 站点设置也缓存：轮播图开关这类设置下次进首页直接是上次的值，不会先显示再收起
+  const savedSettings = sessionStorage.getItem('yysc_settings_cache');
+  if (savedSettings) globalSettingsCache = JSON.parse(savedSettings);
 } catch (e) {
   // Ignore parsing errors
 }
@@ -69,11 +180,21 @@ const Home: React.FC = () => {
   const [catalogRevision, setCatalogRevision] = useState(0);
   const reduceMotion = useReducedMotion();
   const { isDark, setIsDark } = useTheme();
-  const [activeCategory, setActiveCategory] = useState(globalActiveCategory);
+  // 分类、系统、排序都放在筛选上下文里，首页和筛选弹窗共用
+  const { filter, setFilter } = useCatalogFilter();
+  const activeCategory = filter.category;
+  const activePlatform = filter.platform;
+  const activeSort = filter.sort;
+  const setActiveCategory = (name: string) => setFilter({ category: name });
   const [searchTerm, setSearchTerm] = useState('');
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
+    try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch (e) { return false; }
+  });
+  // 展开的分类 id；默认全部收起，只有点箭头才展开
+  const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
   
   // Use cache if available
-  const cacheKey = `${activeCategory}-${searchTerm}`;
+  const cacheKey = `${activeCategory}-${searchTerm}-${activePlatform}-${activeSort}`;
   const hasCache = !!globalAppsCache[cacheKey];
   
   const [apps, setApps] = useState<AppData[]>(globalAppsCache[cacheKey] || []);
@@ -100,8 +221,29 @@ const Home: React.FC = () => {
   
   // Submission dialog
   const [showSubmission, setShowSubmission] = useState(false);
+  // Filter dialog
+  const [showFilter, setShowFilter] = useState(false);
 
   const { enableApiBackground } = useBackground();
+
+  // 分类树：侧边栏按层级缩进，移动端顶级一行、选中后逐级显示子分类
+  const categoryTree = useMemo(() => buildCategoryTree(categories.filter(c => c.name !== '全部')), [categories]);
+  const activeAncestors = useMemo(() => categoryAncestors(categories, activeCategory), [categories, activeCategory]);
+  const secondLevelCategories = useMemo(() => {
+    const root = activeAncestors[0];
+    return root ? categoryTree.find(node => String(node.id) === String(root.id))?.children ?? [] : [];
+  }, [activeAncestors, categoryTree]);
+  const thirdLevelCategories = useMemo(() => {
+    const parent = activeAncestors[1];
+    return parent ? secondLevelCategories.find(node => String(node.id) === String(parent.id))?.children ?? [] : [];
+  }, [activeAncestors, secondLevelCategories]);
+
+  const toggleCategory = (id: string) => {
+    setExpandedCategories(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]);
+  };
+
+  // 点分类只做选中，不展开子分类（展开只由箭头控制）
+  const selectCategory = (name: string) => setActiveCategory(name);
 
   // Pagination State
   const [currentPage, setCurrentPage] = useState(globalCurrentPage);
@@ -120,11 +262,9 @@ const Home: React.FC = () => {
     if (pathname === '/') document.title = siteSettings.title || SITE_NAME;
   }, [pathname, siteSettings.title]);
 
-  // 记住当前分类，返回首页时保持选中状态
   useEffect(() => {
-    globalActiveCategory = activeCategory;
-    try { sessionStorage.setItem('yysc_active_cat', activeCategory); } catch (e) { /* ignore */ }
-  }, [activeCategory]);
+    try { localStorage.setItem(SIDEBAR_COLLAPSED_KEY, sidebarCollapsed ? '1' : '0'); } catch (e) { /* ignore */ }
+  }, [sidebarCollapsed]);
 
   // 记住分页，返回首页时停在同一页
   useEffect(() => {
@@ -137,7 +277,8 @@ const Home: React.FC = () => {
       .then(res => {
         const list = [{ id: 0, name: '全部' }, ...res.data];
         setCategories(list);
-        setActiveCategory(selected => list.some(category => category.name === selected) ? selected : '全部');
+        // 之前选的分类如果被删掉了就退回全部
+        setFilter({ category: list.some(category => category.name === filter.category) ? filter.category : '全部' });
         globalCategoriesCache = list;
         try { sessionStorage.setItem('yysc_cats_cache', JSON.stringify(list)); } catch (e) { /* ignore */ }
       })
@@ -170,6 +311,7 @@ const Home: React.FC = () => {
       .then(res => {
           setSiteSettings(res.data);
           globalSettingsCache = res.data;
+          try { sessionStorage.setItem('yysc_settings_cache', JSON.stringify(res.data)); } catch (e) { /* ignore */ }
       })
       .catch(err => console.error(err));
   }, [catalogRevision]);
@@ -178,9 +320,11 @@ const Home: React.FC = () => {
     const params = new URLSearchParams();
     if (activeCategory !== '全部') params.append('category', activeCategory);
     if (searchTerm) params.append('search', searchTerm);
+    if (activePlatform !== '全部') params.append('platform', activePlatform);
+    if (activeSort) params.append('sort', activeSort);
 
     // 记录本次请求是不是因为筛选条件变化触发的
-    const filterKey = `${activeCategory}|${searchTerm}`;
+    const filterKey = `${activeCategory}|${searchTerm}|${activePlatform}|${activeSort}`;
     if (globalPrevFilterKey !== filterKey) setCurrentPage(1);
     globalPrevFilterKey = filterKey;
 
@@ -222,7 +366,7 @@ const Home: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [activeCategory, searchTerm, catalogRevision, appsRetry]);
+  }, [activeCategory, searchTerm, activePlatform, activeSort, catalogRevision, appsRetry]);
 
   // Check if notices need scrolling
   useEffect(() => {
@@ -279,29 +423,65 @@ const Home: React.FC = () => {
     <PageTransition className={`min-h-[100dvh] transition-colors duration-300 pb-10 md:pb-0 flex flex-col md:flex-row ${enableApiBackground ? '' : 'app-shell'}`}>
       {/* contents：不生成盒子，避免 sticky 导航栏被父容器高度限制而无法吸顶 */}
       <div className="contents md:hidden">
-         <Navbar onSearch={setSearchTerm} onUpload={() => setShowSubmission(true)} searchTerm={searchTerm} settings={siteSettings} />
+         <Navbar onSearch={setSearchTerm} onUpload={() => setShowSubmission(true)} onFilter={() => setShowFilter(true)} searchTerm={searchTerm} settings={siteSettings} />
       </div>
 
       {/* Desktop Sidebar */}
-      <div className={`hidden md:flex flex-col w-64 xl:w-72 h-[100dvh] sticky top-0 border-r border-gray-100 dark:border-gray-700 p-5 overflow-y-auto ${enableApiBackground ? 'bg-white/90 dark:bg-gray-800/90 backdrop-blur-xl' : 'bg-white dark:bg-gray-800'}`}>
-          <div className="flex items-center gap-3 mb-10 px-2">
+      <div className={`hidden md:flex flex-col h-[100dvh] sticky top-0 border-r border-gray-100 dark:border-gray-700 overflow-x-hidden overflow-y-auto transition-[width] duration-300 ease-out ${sidebarCollapsed ? 'w-20 p-3' : 'w-64 xl:w-72 p-5'} ${enableApiBackground ? 'bg-white/90 dark:bg-gray-800/90 backdrop-blur-xl' : 'bg-white dark:bg-gray-800'}`}>
+          <div className={`flex items-center gap-3 mb-6 ${sidebarCollapsed ? 'flex-col justify-center gap-2' : 'px-2'}`}>
               <img src={getAssetUrl(siteSettings.logo || SITE_ICON)} className="h-10 w-10 shrink-0 rounded-xl object-cover" alt="" loading="eager" decoding="sync" fetchPriority="high" />
-              <span className="font-bold text-2xl text-gray-800 dark:text-white truncate">{siteSettings.title || SITE_NAME}</span>
+              <span className={`flex-1 overflow-hidden font-bold text-2xl text-gray-800 dark:text-white ${labelClass(sidebarCollapsed)}`}>
+                {siteSettings.title || SITE_NAME}
+              </span>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.92 }}
+                onClick={() => setSidebarCollapsed(collapsed => !collapsed)}
+                aria-label={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                title={sidebarCollapsed ? '展开侧边栏' : '收起侧边栏'}
+                className="shrink-0 rounded-xl p-2 text-gray-400 transition-colors hover:bg-gray-100 hover:text-primary dark:hover:bg-gray-700"
+              >
+                {sidebarCollapsed ? <PanelLeftOpen className="h-5 w-5" /> : <PanelLeftClose className="h-5 w-5" />}
+              </motion.button>
           </div>
           
-          <div className="mb-8">
-              <div className="relative">
-                  <input 
-                    id="desktop-app-search"
-                    type="search" 
-                    aria-label="搜索应用"
-                    placeholder="搜索应用..." 
-                    value={searchTerm}
-                    className="w-full rounded-2xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-4 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-primary/40 focus:bg-white focus:ring-4 focus:ring-primary/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:focus:bg-gray-900"
-                    onChange={(e) => setSearchTerm(e.target.value)}
-                  />
-                  <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 dark:text-gray-500" />
-              </div>
+          {/* 搜索框和收起的搜索按钮叠在同一个位置，靠透明度交叉过渡，不会跳动 */}
+          <div className="relative mb-6 h-11">
+              <input 
+                id="desktop-app-search"
+                type="search" 
+                aria-label="搜索应用"
+                placeholder="搜索应用..." 
+                value={searchTerm}
+                tabIndex={sidebarCollapsed ? -1 : undefined}
+                className={`h-full w-full rounded-2xl border border-gray-200 bg-gray-50 py-3 pl-11 pr-12 text-sm text-gray-900 outline-none transition-[opacity,border-color,background-color,box-shadow] duration-200 placeholder:text-gray-400 focus:border-primary/40 focus:bg-white focus:ring-4 focus:ring-primary/10 dark:border-gray-700 dark:bg-gray-900 dark:text-white dark:focus:bg-gray-900 ${sidebarCollapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+                onChange={(e) => setSearchTerm(e.target.value)}
+              />
+              <Search className={`pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400 transition-opacity duration-200 dark:text-gray-500 ${sidebarCollapsed ? 'opacity-0' : 'opacity-100'}`} />
+              {/* 筛选入口：点开是筛选弹窗 */}
+              <button
+                type="button"
+                onClick={() => setShowFilter(true)}
+                aria-label="筛选"
+                title="筛选"
+                tabIndex={sidebarCollapsed ? -1 : undefined}
+                className={`absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-gray-400 transition-[opacity,background-color,color] duration-200 hover:bg-primary/10 hover:text-primary ${sidebarCollapsed ? 'pointer-events-none opacity-0' : 'opacity-100'}`}
+              >
+                <SlidersHorizontal className="h-4 w-4" />
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setSidebarCollapsed(false);
+                  window.setTimeout(() => document.getElementById('desktop-app-search')?.focus(), 320);
+                }}
+                aria-label="展开侧边栏并搜索"
+                title="搜索应用"
+                tabIndex={sidebarCollapsed ? undefined : -1}
+                className={`absolute inset-0 m-auto flex h-11 w-11 items-center justify-center rounded-2xl border border-gray-200 bg-gray-50 text-gray-500 transition-[opacity,border-color,color] duration-200 hover:border-primary/40 hover:text-primary dark:border-gray-700 dark:bg-gray-900 ${sidebarCollapsed ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+              >
+                <Search className="h-5 w-5" />
+              </button>
           </div>
 
           <nav className="space-y-2 flex-1">
@@ -310,45 +490,44 @@ const Home: React.FC = () => {
                   whileTap={{ scale: 0.98 }}
                   onClick={() => setActiveCategory('全部')}
                   aria-pressed={activeCategory === '全部'}
+                  title={sidebarCollapsed ? '全部应用' : undefined}
                   className={`relative isolate flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-medium transition-colors ${activeCategory === '全部' ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
               >
                   {activeCategory === '全部' && <motion.span layoutId="desktop-category-active" className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-soft" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
-                  <Monitor className="h-5 w-5" /> 全部应用
+                  <Monitor className="h-5 w-5 shrink-0" />
+                  <span className={labelClass(sidebarCollapsed)}>全部应用</span>
               </motion.button>
-              {categories.filter(c => c.name !== '全部').map(cat => (
-                  <motion.button
-                      type="button"
-                      key={cat.id}
-                      whileTap={{ scale: 0.98 }}
-                      onClick={() => setActiveCategory(cat.name)}
-                      aria-pressed={activeCategory === cat.name}
-                      className={`relative isolate flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-medium transition-colors ${activeCategory === cat.name ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
-                  >
-                      {activeCategory === cat.name && <motion.span layoutId="desktop-category-active" className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-soft" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
-                      <span className="h-1.5 w-1.5 rounded-full bg-current opacity-60"></span>
-                      {cat.name}
-                  </motion.button>
+              {categoryTree.map(node => (
+                  <SidebarCategory
+                    key={node.id}
+                    node={node}
+                    activeCategory={activeCategory}
+                    expandedIds={expandedCategories}
+                    collapsed={sidebarCollapsed}
+                    onSelect={selected => selectCategory(selected.name)}
+                    onToggle={toggleCategory}
+                  />
               ))}
           </nav>
 
-          <div className="mt-8 space-y-2 border-t border-gray-100 pt-5 dark:border-gray-700">
-              <motion.button type="button" whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} onClick={() => setIsDark(!isDark)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
-                  {isDark ? <Sun className="h-5 w-5" /> : <Moon className="h-5 w-5" />}
-                  <span className="font-medium">{isDark ? '切换亮色' : '切换深色'}</span>
+          <div className="mt-6 space-y-2 border-t border-gray-100 pt-5 dark:border-gray-700">
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setIsDark(!isDark)} title={sidebarCollapsed ? (isDark ? '切换亮色' : '切换深色') : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+                  {isDark ? <Sun className="h-5 w-5 shrink-0" /> : <Moon className="h-5 w-5 shrink-0" />}
+                  <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>{isDark ? '切换亮色' : '切换深色'}</span>
               </motion.button>
-              <motion.button type="button" whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowSubmission(true)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
-                  <Upload className="h-5 w-5" />
-                  <span className="font-medium">应用投稿</span>
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowSubmission(true)} title={sidebarCollapsed ? '应用投稿' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+                  <Upload className="h-5 w-5 shrink-0" />
+                  <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>应用投稿</span>
               </motion.button>
               {siteSettings.showAdminLink !== false && adminRoute && (
-                <motion.button type="button" whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} onClick={() => navigate(adminRoute)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
-                    <Settings className="h-5 w-5" />
-                    <span className="font-medium">管理后台</span>
+                <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => navigate(adminRoute)} title={sidebarCollapsed ? '管理后台' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+                    <Settings className="h-5 w-5 shrink-0" />
+                    <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>管理后台</span>
                 </motion.button>
               )}
-              <motion.button type="button" whileHover={{ x: 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowAbout(true)} className="flex w-full items-center gap-3 rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
-                  <Info className="h-5 w-5" />
-                  <span className="font-medium">关于我们</span>
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowAbout(true)} title={sidebarCollapsed ? '关于我们' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+                  <Info className="h-5 w-5 shrink-0" />
+                  <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>关于我们</span>
               </motion.button>
           </div>
       </div>
@@ -373,7 +552,16 @@ const Home: React.FC = () => {
       )}
 
       {/* Banner Area (Carousel) */}
-      {(!bannersLoaded || banners.length > 0) && (
+      <AnimatePresence initial={false}>
+      {siteSettings.showBanners !== false && (!bannersLoaded || banners.length > 0) && (
+      <motion.div
+        key="banner-area"
+        initial={{ opacity: 0, height: 0 }}
+        animate={{ opacity: 1, height: 'auto' }}
+        exit={{ opacity: 0, height: 0 }}
+        transition={{ duration: 0.34, ease: easeOut }}
+        className="overflow-hidden"
+      >
       <div className="px-5 md:px-10 mt-4 md:mt-6">
         <div className="group relative aspect-[2/1] w-full overflow-hidden rounded-[24px] border border-gray-100 bg-gray-100 shadow-soft dark:border-gray-800 dark:bg-gray-800 md:aspect-[3.5/1]">
           <AnimatePresence initial={false} custom={direction}>
@@ -459,37 +647,77 @@ const Home: React.FC = () => {
           )}
         </div>
       </div>
+      </motion.div>
       )}
+      </AnimatePresence>
 
       {/* Mobile Categories (Hidden on Desktop) */}
-      <div className="scrollbar-hide -mx-5 mt-5 flex flex-nowrap overflow-x-auto px-10 pb-2 md:hidden">
-        {/* mx-auto：标签放得下时整体居中，放不下时自动退回左对齐并可横向滚动 */}
-        <div className="mx-auto flex flex-nowrap gap-2.5">
-        {categories.map(cat => {
-          const active = activeCategory === cat.name;
-          return (
-            <motion.button
-              type="button"
-              key={cat.id}
-              onClick={() => setActiveCategory(cat.name)}
-              whileTap={{ scale: 0.94 }}
-              className={`relative isolate shrink-0 whitespace-nowrap rounded-full border px-4 py-2 text-sm font-medium transition-colors ${active ? 'border-primary text-white shadow-soft' : 'border-gray-100 bg-white text-gray-600 hover:border-primary/25 hover:text-primary dark:border-gray-700 dark:bg-gray-800 dark:text-gray-300 dark:hover:bg-gray-700'}`}
-              aria-pressed={active}
-            >
-              {active && <motion.span layoutId="mobile-category-active" className="absolute inset-0 -z-10 rounded-full bg-primary" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
-              <span>{cat.name}</span>
-            </motion.button>
-          );
-        })}
+      <CategoryChipRow
+        layoutId="mobile-category-active"
+        items={[{ id: 0, name: '全部' }, ...categoryTree]}
+        activeCategory={activeCategory}
+        onSelect={setActiveCategory}
+        className="mt-5"
+      />
+      {/* 每行子分类上方标出它属于哪个上级，避免分不清二级和三级 */}
+      {secondLevelCategories.length > 0 && activeAncestors[0] && (
+        <div className="md:hidden">
+          <button
+            type="button"
+            onClick={() => setActiveCategory(activeAncestors[0].name)}
+            className={`mb-1 block px-5 text-[11px] font-medium transition-colors ${activeCategory === activeAncestors[0].name ? 'text-primary' : 'text-gray-400 hover:text-primary'}`}
+          >
+            {activeAncestors[0].name} 的子分类
+          </button>
+          <CategoryChipRow
+            layoutId="mobile-subcategory-active"
+            items={secondLevelCategories}
+            activeCategory={activeCategory}
+            onSelect={setActiveCategory}
+            size="sm"
+          />
         </div>
-      </div>
+      )}
+      {thirdLevelCategories.length > 0 && activeAncestors[1] && (
+        <div className="md:hidden">
+          <button
+            type="button"
+            onClick={() => setActiveCategory(activeAncestors[1].name)}
+            className={`mb-1 block px-5 text-[11px] font-medium transition-colors ${activeCategory === activeAncestors[1].name ? 'text-primary' : 'text-gray-400 hover:text-primary'}`}
+          >
+            {activeAncestors[1].name} 的子分类
+          </button>
+          <CategoryChipRow
+            layoutId="mobile-subcategory2-active"
+            items={thirdLevelCategories}
+            activeCategory={activeCategory}
+            onSelect={setActiveCategory}
+            size="sm"
+          />
+        </div>
+      )}
 
       {/* App Grid */}
       <div className="mt-4 px-5 md:mt-8 md:px-10">
           <div className="mb-5 flex items-center justify-between">
-              <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-white flex items-center gap-2">
-                  <span className="w-2 h-8 bg-primary rounded-full"></span>
-                  {activeCategory === '全部' ? '热门应用' : activeCategory}
+              <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-white flex items-center gap-2 min-w-0">
+                  <span className="w-2 h-8 shrink-0 bg-primary rounded-full"></span>
+                  {activeCategory === '全部' ? '热门应用' : (
+                    <span className="flex min-w-0 flex-wrap items-center gap-1">
+                      {activeAncestors.map((category, index) => (
+                        <React.Fragment key={category.id}>
+                          {index > 0 && <ChevronRight className="h-4 w-4 shrink-0 text-gray-400" />}
+                          <button
+                            type="button"
+                            onClick={() => setActiveCategory(category.name)}
+                            className={`truncate transition-colors ${index === activeAncestors.length - 1 ? 'text-gray-800 dark:text-white' : 'text-gray-400 hover:text-primary'}`}
+                          >
+                            {category.name}
+                          </button>
+                        </React.Fragment>
+                      ))}
+                    </span>
+                  )}
               </h2>
               {!loadingApps && !appsError && <span className="text-sm text-gray-500 dark:text-gray-400">共 {apps.length} 个应用</span>}
           </div>
@@ -661,6 +889,8 @@ const Home: React.FC = () => {
         onClose={() => setShowSubmission(false)}
         categories={categories}
       />
+
+      <FilterModal isOpen={showFilter} onClose={() => setShowFilter(false)} />
     </PageTransition>
   );
 };

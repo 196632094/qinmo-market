@@ -4,7 +4,8 @@ umask 077
 
 target="$(readlink -f "${TRIM_APPDEST:?}")"
 state="${TRIM_PKGVAR:?}"
-port="${TRIM_SERVICE_PORT:-18735}"
+socket="$target/app.sock"
+gateway=/app/com-qinmo-market
 node="$target/runtime/node"
 pid_file="$state/site.pid"
 log_file="$state/site.log"
@@ -26,7 +27,8 @@ start() {
     if [ -f "$log_file" ] && [ "$(wc -c < "$log_file")" -gt 5242880 ]; then
         mv -f "$log_file" "$log_file.1"
     fi
-    nohup env NODE_ENV=production APPLIANCE_MODE=1 DATA_DIR="$state/data" PORT="$port" \
+    if [ -S "$socket" ]; then rm -f -- "$socket"; fi
+    nohup env NODE_ENV=production APPLIANCE_MODE=1 DATA_DIR="$state/data" SOCKET_PATH="$socket" GATEWAY_PREFIX="$gateway" \
         "$node" "$target/server/index.js" </dev/null >>"$log_file" 2>&1 9>&- &
     local pid="$!"
     printf '%s\n' "$pid" > "$pid_file"
@@ -36,7 +38,14 @@ start() {
             echo "沁沫市场启动失败，请查看 $log_file" >&2
             return 1
         fi
-        if running && "$node" -e 'fetch("http://127.0.0.1:" + process.argv[1] + "/api/setup/status", { signal: AbortSignal.timeout(400) }).then(res => process.exit(res.ok ? 0 : 1)).catch(() => process.exit(1));' "$port"; then
+        if running && [ -S "$socket" ] && "$node" -e '
+            const [socketPath, prefix] = process.argv.slice(1);
+            const req = require("node:http").get({
+                socketPath, path: prefix + "/api/setup/status", headers: { Host: "localhost" },
+                signal: AbortSignal.timeout(400),
+            }, res => process.exit(res.statusCode === 200 ? 0 : 1));
+            req.on("error", () => process.exit(1));
+        ' "$socket" "$gateway"; then
             sleep 0.1
             if running; then return 0; fi
         fi
@@ -59,6 +68,7 @@ stop() {
         if running; then kill -KILL "$pid" 2>/dev/null || true; fi
     fi
     rm -f "$pid_file"
+    if [ -S "$socket" ]; then rm -f -- "$socket"; fi
 }
 
 case "${1:-}" in

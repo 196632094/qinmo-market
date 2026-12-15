@@ -7,39 +7,38 @@ const UAParser = require('ua-parser-js');
 const requestIp = require('request-ip');
 const geoip = require('geoip-lite');
 const ApkReader = require('adbkit-apkreader');
+const AppInfoParser = require('app-info-parser');
+const yauzl = require('yauzl');
 const bcrypt = require('bcryptjs');
 const rateLimit = require('express-rate-limit');
 const helmet = require('helmet');
 const hpp = require('hpp');
-const axios = require('axios');
 const compression = require('compression');
 const crypto = require('crypto');
+const { isIP } = require('node:net');
 
 const app = express();
 const PORT = Number(process.env.PORT) || 2500;
+const HOST = process.env.APPLIANCE_MODE === '1' ? '127.0.0.1' : '0.0.0.0';
+const SOCKET_PATH = process.env.SOCKET_PATH;
+const GATEWAY_PREFIX = process.env.GATEWAY_PREFIX || '';
 const DATA_DIR = process.env.DATA_DIR ? path.resolve(process.env.DATA_DIR) : __dirname;
 const UPLOADS_DIR = path.join(DATA_DIR, 'uploads');
 fs.mkdirSync(UPLOADS_DIR, { recursive: true });
 
-let SERVER_PUBLIC_IP = null;
+function stripGatewayPrefix(route) {
+    if (!GATEWAY_PREFIX) return route;
+    if (route === GATEWAY_PREFIX) return '/';
+    if (route.startsWith(GATEWAY_PREFIX + '/')) return route.slice(GATEWAY_PREFIX.length);
+    if (route.startsWith(GATEWAY_PREFIX + '?')) return '/' + route.slice(GATEWAY_PREFIX.length);
+    return route;
+}
 
-// Helper to fetch server public IP
-const fetchPublicIp = async () => {
-    try {
-        const response = await axios.get('https://api.ipify.org?format=json', { timeout: 5000 });
-        if (response.data && response.data.ip) {
-            SERVER_PUBLIC_IP = response.data.ip;
-            console.log(`[INFO] Server Public IP detected: ${SERVER_PUBLIC_IP}`);
-        }
-    } catch (error) {
-        console.warn("[WARN] Failed to fetch public IP:", error.message);
-    }
-};
-
-// Initial fetch
-if (process.env.APPLIANCE_MODE !== '1') {
-    fetchPublicIp();
-    setInterval(fetchPublicIp, 3600000);
+if (GATEWAY_PREFIX) {
+    app.use((req, res, next) => {
+        req.url = stripGatewayPrefix(req.url);
+        next();
+    });
 }
 
 app.use(compression()); // 跨境链路上 gzip 能把 500KB 的 JS 压到约 150KB
@@ -127,7 +126,10 @@ const saveAdminConfig = () => {
 initAdminConfig();
 
 // Rate Limiters
+// Unix sockets have no peer IP. Use the gateway's client IP when available and a shared limit otherwise.
+const socketRateLimit = SOCKET_PATH ? { keyGenerator: req => req.ip || 'fnos-gateway' } : {};
 const loginLimiter = rateLimit({
+    ...socketRateLimit,
     windowMs: 15 * 60 * 1000, // 15 minutes
     max: 20, // Limit credential brute-force attempts per IP.
     message: { message: 'Too many login attempts, please try again after 15 minutes' },
@@ -137,6 +139,7 @@ const loginLimiter = rateLimit({
 });
 
 const apiLimiter = rateLimit({
+    ...socketRateLimit,
     windowMs: 15 * 60 * 1000,
     max: 100000, // Effectively disabled limit
     standardHeaders: true,
@@ -253,10 +256,9 @@ const storage = multer.diskStorage({
     // Note: Fields must be appended BEFORE the file in FormData on the client side
     if (req.body.category && req.body.appName) {
         // Sanitize names to prevent directory traversal or invalid chars
-        // Allow Chinese characters, alphanumeric, spaces, underscores, dashes
-        const safeCategory = req.body.category.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_\-\s]/g, '').trim();
-        const safeAppName = req.body.appName.replace(/[^a-zA-Z0-9\u4e00-\u9fa5_\-\s]/g, '').trim();
-        
+        const safeCategory = safeFolderSegment(req.body.category);
+        const safeAppName = safeFolderSegment(req.body.appName);
+
         if (safeCategory && safeAppName) {
             uploadPath = path.join(UPLOADS_DIR, safeCategory, safeAppName);
         }
@@ -281,6 +283,46 @@ const getUploadUrl = (filePath) => {
     return `/uploads/${relativePath}`;
 };
 
+// 目录名只保留中文、字母数字、空格、下划线和短横线，避免路径穿越和非法字符
+const safeFolderSegment = (value) => String(value || '').replace(/[^a-zA-Z0-9\u4e00-\u9fa5_\-\s]/g, '').trim();
+
+const formatFileSize = (bytes) => {
+    const value = Number(bytes) || 0;
+    if (value >= 1024 * 1024) return `${(value / 1024 / 1024).toFixed(1)} MB`;
+    if (value >= 1024) return `${Math.max(1, Math.round(value / 1024))} KB`;
+    return `${value} B`;
+};
+
+// 安装包扩展名 → 系统标识
+const PLATFORM_BY_EXTENSION = {
+    apk: 'Android', xapk: 'Android', apks: 'Android',
+    ipa: 'iOS',
+    exe: 'Windows', msi: 'Windows', msix: 'Windows',
+    dmg: 'macOS', pkg: 'macOS',
+    deb: 'Linux', rpm: 'Linux', appimage: 'Linux', snap: 'Linux', flatpak: 'Linux'
+};
+const PLATFORMS = ['Android', 'iOS', 'Windows', 'macOS', 'Linux', 'PC'];
+// 应用打开/关闭的动画预设，与前端 src/utils/pageAnimations.ts 保持一致
+const PAGE_ANIMATIONS = ['classic', 'ios', 'sheet', 'fade', 'zoom', 'blur'];
+
+const detectPlatform = (fileName) => {
+    const lower = String(fileName || '').toLowerCase();
+    if (lower.endsWith('.tar.gz')) return 'Linux';
+    const ext = lower.includes('.') ? lower.split('.').pop() : '';
+    return PLATFORM_BY_EXTENSION[ext] || '';
+};
+
+// 统一平台写法；历史数据里的 PC 归到 Windows，筛选时两边都走这个函数
+const normalizePlatform = (value) => {
+    const key = String(value || '').trim().toLowerCase();
+    if (key === 'android') return 'Android';
+    if (key === 'ios' || key === 'iphone' || key === 'ipad') return 'iOS';
+    if (key === 'windows' || key === 'win' || key === 'pc') return 'Windows';
+    if (key === 'macos' || key === 'mac' || key === 'osx') return 'macOS';
+    if (key === 'linux') return 'Linux';
+    return '';
+};
+
 // Load data
 const dataPath = path.join(DATA_DIR, 'data.json');
 const analyticsPath = path.join(DATA_DIR, 'analytics.json');
@@ -291,7 +333,8 @@ let db = {
     banners: [],
     notices: [],
     settings: {},
-    submissions: []
+    submissions: [],
+    drafts: []
 };
 
 let analytics = {
@@ -309,6 +352,7 @@ const loadData = () => {
         if (!db.notices) db.notices = [];
         if (!db.settings) db.settings = {};
         if (!db.submissions) db.submissions = [];
+        if (!db.drafts) db.drafts = [];
         
         // Ensure fields exist
         db.apps.forEach(app => {
@@ -382,7 +426,7 @@ const loadData = () => {
 
     } catch (err) {
         console.error("Error reading data.json", err);
-        db = { apps: [], categories: [], banners: [], notices: [], settings: {}, submissions: [] };
+        db = { apps: [], categories: [], banners: [], notices: [], settings: {}, submissions: [], drafts: [] };
     }
 
     try {
@@ -449,14 +493,18 @@ function siteSignature(nonce, version) {
 function issueSiteSession(req, res, security) {
     const nonce = crypto.randomBytes(24).toString('hex');
     const token = `${nonce}.${siteSignature(nonce, security.siteAccessVersion)}`;
-    res.cookie(SITE_COOKIE_NAME, token, { httpOnly: true, sameSite: 'lax', secure: req.secure, path: '/' });
+    res.cookie(SITE_COOKIE_NAME, token, { httpOnly: true, sameSite: 'lax', secure: req.secure, path: GATEWAY_PREFIX + '/' });
+}
+
+function requestCookie(req, name) {
+    return req.headers.cookie?.split(';').map(item => item.trim())
+        .find(item => item.startsWith(name + '='))?.slice(name.length + 1);
 }
 
 function siteAccessGranted(req) {
     const security = getSecuritySettings();
     if (!security.sitePasswordEnabled) return true;
-    const token = req.headers.cookie?.split(';').map(item => item.trim())
-        .find(item => item.startsWith(SITE_COOKIE_NAME + '='))?.slice(SITE_COOKIE_NAME.length + 1);
+    const token = requestCookie(req, SITE_COOKIE_NAME);
     if (!token || !/^[0-9a-f]{48}\.[0-9a-f]{64}$/.test(token)) return false;
     const [nonce, signature] = token.split('.');
     return crypto.timingSafeEqual(Buffer.from(signature, 'hex'), Buffer.from(siteSignature(nonce, security.siteAccessVersion), 'hex'));
@@ -582,7 +630,7 @@ function packageKey(value, req) {
         const origin = requestOrigin(req);
         const url = new URL(value, origin);
         if (url.origin !== origin && url.origin !== SITE_ORIGIN) return null;
-        const match = url.pathname.match(/^\/(?:api\/)?uploads(\/.*)$/i);
+        const match = stripGatewayPrefix(url.pathname).match(/^\/(?:api\/)?uploads(\/.*)$/i);
         return match ? uploadKey(match[1]) : null;
     } catch {
         return null;
@@ -613,96 +661,82 @@ const parseUA = (uaString) => {
     return parser.getResult();
 };
 
-// Helper to get Client IP (robust, prefers first public IP in X-Forwarded-For chain)
-const getClientIp = (req) => {
-    const headers = req.headers || {};
-    const xf = headers['x-forwarded-for'];
-    const xr = headers['x-real-ip'];
-    const cf = headers['cf-connecting-ip'];
-    const xc = headers['x-client-ip'];
+const ANALYTICS_COOKIE = 'qinmo-analytics';
 
-    const stripIpv6Prefix = (ip) => ip.replace(/^::ffff:/, '').trim();
+function isKnownIp(ip) {
+    return typeof ip === 'string' && ip !== '0.0.0.0' && ip !== '::' && isIP(ip) !== 0;
+}
 
-    let ip = '0.0.0.0';
-
-    // 1) Cloud/CDN specific header
-    if (cf) {
-        ip = cf;
-    } else if (xc) {
-        ip = xc;
-    } 
-    // 2) Scan X-Forwarded-For from left to right and pick first public IP
-    else if (xf) {
-        const chain = xf.split(',').map(s => s.trim()).filter(Boolean);
-        if (chain.length > 0) ip = chain[0];
+function getClientIp(req) {
+    const candidates = [
+        req.get('cf-connecting-ip'),
+        req.get('x-client-ip'),
+        ...(req.get('x-forwarded-for') || '').split(','),
+        req.get('x-real-ip'),
+        req.clientIp,
+        req.ip,
+        req.socket.remoteAddress,
+    ];
+    for (const candidate of candidates) {
+        const ip = candidate?.trim().replace(/^::ffff:/i, '');
+        if (isKnownIp(ip)) return ip;
     }
-    // 3) X-Real-IP
-    else if (xr) {
-        ip = xr;
+    return null;
+}
+
+function analyticsVisitor(req, res) {
+    const ip = getClientIp(req);
+    if (ip) return { ip };
+
+    // The gateway's Unix socket has no peer IP. Use a browser session only for analytics deduplication.
+    let id = requestCookie(req, ANALYTICS_COOKIE);
+    if (!id || !/^[a-f0-9]{32}$/.test(id)) {
+        id = crypto.randomBytes(16).toString('hex');
+        res.cookie(ANALYTICS_COOKIE, id, {
+            httpOnly: true,
+            sameSite: 'lax',
+            secure: req.secure,
+            path: GATEWAY_PREFIX + '/',
+        });
+        res.set('Cache-Control', 'private, no-store');
     }
-    // 4) request-ip middleware
-    else if (req.clientIp) {
-        ip = req.clientIp;
-    }
-    // 5) Fallbacks
-    else {
-        ip = req.ip || (req.connection && req.connection.remoteAddress) || '0.0.0.0';
-    }
+    return { ip: null, visitorKey: crypto.createHash('sha256').update(id).digest('hex') };
+}
 
-    const finalIp = stripIpv6Prefix(ip);
+function sameAnalyticsVisitor(entry, visitor) {
+    return visitor.ip ? entry.ip === visitor.ip : entry.visitorKey === visitor.visitorKey;
+}
 
-    // If localhost is detected, try to use the server's public IP
-    if ((finalIp === '127.0.0.1' || finalIp === '::1') && SERVER_PUBLIC_IP) {
-        return SERVER_PUBLIC_IP;
-    }
+function analyticsDetails(req, ip) {
+    const ua = parseUA(req.get('user-agent'));
+    const geo = ip ? geoip.lookup(ip) : null;
+    return {
+        location: geo ? [geo.country, geo.region, geo.city].filter(Boolean).join(', ') : 'Unknown',
+        device: ua.device.type || 'desktop',
+        device_model: [ua.device.vendor, ua.device.model].filter(Boolean).join(' ') || 'Unknown',
+        browser: [ua.browser.name, ua.browser.version].filter(Boolean).join(' ') || 'Unknown',
+        os: [ua.os.name, ua.os.version].filter(Boolean).join(' ') || 'Unknown',
+    };
+}
 
-    return finalIp;
-};
+function recordVisit(req, res, route) {
+    const visitor = analyticsVisitor(req, res);
+    const time = new Date().toISOString();
+    const today = time.slice(0, 10);
+    const visitedToday = analytics.visits.some(entry =>
+        (entry.date || entry.time?.slice(0, 10)) === today && sameAnalyticsVisitor(entry, visitor)
+    );
+    if (visitedToday) return;
 
-// Middleware to log visits
-app.use((req, res, next) => {
-    // Log every request to debug
-    // console.log(`[DEBUG] Request received: ${req.method} ${req.path}`);
-    
-    if (req.method === 'GET' && !req.path.startsWith('/uploads') && !req.path.startsWith('/api/analytics')) {
-        const clientIp = getClientIp(req);
-        // console.log(`[DEBUG] Processing visit logic for IP: ${clientIp}`);
-
-        // Debug logging for localhost IPs to troubleshoot missing headers
-        // if (clientIp === '::1' || clientIp === '127.0.0.1') {
-        //      console.log(`[DEBUG] Localhost detected (${clientIp}). Headers: X-Forwarded-For=${req.headers['x-forwarded-for']}, X-Real-IP=${req.headers['x-real-ip']}`);
-        // }
-
-        const ua = parseUA(req.headers['user-agent']);
-        const geo = geoip.lookup(clientIp);
-        
-        const today = new Date().toISOString().split('T')[0];
-        const hasVisitedToday = analytics.visits.some(v => v.ip === clientIp && v.date === today);
-
-        if (!hasVisitedToday) {
-            console.log(`[DEBUG] New visit recorded for IP: ${clientIp}`);
-            
-            let location = 'Unknown';
-            if (geo) {
-                location = [geo.country, geo.region, geo.city].filter(Boolean).join(', ');
-            }
-
-            analytics.visits.push({
-                ip: clientIp,
-                location: location,
-                date: today,
-                time: new Date().toISOString(),
-                device: ua.device.type || 'desktop',
-                device_model: [ua.device.vendor, ua.device.model].filter(Boolean).join(' ') || 'Unknown',
-                browser: `${ua.browser.name || 'Unknown'} ${ua.browser.version || ''}`.trim(),
-                os: `${ua.os.name || 'Unknown'} ${ua.os.version || ''}`.trim(),
-                path: req.path
-            });
-            saveAnalytics();
-        }
-    }
-    next();
-});
+    analytics.visits.push({
+        ...visitor,
+        ...analyticsDetails(req, visitor.ip),
+        date: today,
+        time,
+        path: route,
+    });
+    saveAnalytics();
+}
 
 // Routes
 
@@ -710,12 +744,19 @@ app.use((req, res, next) => {
 
 // 1. Get All Apps (with Sort)
 app.get('/api/apps', (req, res) => {
-    const { category, search, sort } = req.query;
+    const { category, search, sort, platform } = req.query;
     // Public responses never include hidden apps, regardless of query parameters.
     let result = db.apps.filter(app => app.isVisible !== false);
 
     if (category && category !== '全部') {
-        result = result.filter(app => app.category === category);
+        // 选中上级分类时，把它的子分类应用一起返回
+        const names = categoryBranchNames(category);
+        result = result.filter(app => names.has(app.category));
+    }
+
+    if (platform && platform !== '全部') {
+        const wanted = String(platform).split(',').map(normalizePlatform).filter(Boolean);
+        if (wanted.length) result = result.filter(app => wanted.includes(normalizePlatform(app.platform)));
     }
 
     const lowerSearch = typeof search === 'string' ? search.trim().toLowerCase() : '';
@@ -778,9 +819,11 @@ app.get('/api/apps/:id', (req, res) => {
 // 3. Get Categories
 app.get('/api/categories', (req, res) => {
     if (db.categories.length > 0) {
-        res.json([...db.categories].sort((a, b) => (b.sort || 0) - (a.sort || 0)));
+        res.json([...db.categories]
+            .map(category => ({ ...category, parentId: category.parentId ?? null }))
+            .sort((a, b) => (b.sort || 0) - (a.sort || 0)));
     } else {
-        const categories = [...new Set(db.apps.map(app => app.category))].map((name, id) => ({ id, name }));
+        const categories = [...new Set(db.apps.map(app => app.category))].map((name, id) => ({ id, name, parentId: null }));
         res.json(categories);
     }
 });
@@ -945,28 +988,18 @@ app.post('/api/download/:id', (req, res) => {
         return res.status(401).json({ message: '请先验证下载密码' });
     }
 
-    const clientIp = getClientIp(req);
-    const ua = parseUA(req.headers['user-agent']);
-    const geo = geoip.lookup(clientIp);
-    
-    let location = 'Unknown';
-    if (geo) {
-        location = [geo.country, geo.region, geo.city].filter(Boolean).join(', ');
-    }
-    
-    const hasDownloaded = analytics.downloads.some(d => d.appId === appId && d.ip === clientIp);
+    const visitor = analyticsVisitor(req, res);
+    const hasDownloaded = analytics.downloads.some(entry =>
+        entry.appId === appId && sameAnalyticsVisitor(entry, visitor)
+    );
 
     if (!hasDownloaded) {
         analytics.downloads.push({
             appId,
             appName: db.apps[appIndex].name,
-            ip: clientIp,
-            location: location,
+            ...visitor,
+            ...analyticsDetails(req, visitor.ip),
             time: new Date().toISOString(),
-            device: ua.device.type || 'desktop',
-            device_model: [ua.device.vendor, ua.device.model].filter(Boolean).join(' ') || 'Unknown',
-            browser: `${ua.browser.name || 'Unknown'} ${ua.browser.version || ''}`.trim(),
-            os: `${ua.os.name || 'Unknown'} ${ua.os.version || ''}`.trim()
         });
         saveAnalytics();
 
@@ -987,26 +1020,10 @@ app.post('/api/download/:id', (req, res) => {
 
 // Track Visit
 app.post('/api/visit', (req, res) => {
-    const clientIp = getClientIp(req);
-    const ua = parseUA(req.headers['user-agent']);
-    const geo = geoip.lookup(clientIp);
-    
-    let location = 'Unknown';
-    if (geo) {
-        location = [geo.country, geo.region, geo.city].filter(Boolean).join(', ');
-    }
-    
-    analytics.visits.push({
-        ip: clientIp,
-        location: location,
-        time: new Date().toISOString(),
-        path: req.body.path || '/',
-        device: ua.device.type || 'desktop',
-        device_model: [ua.device.vendor, ua.device.model].filter(Boolean).join(' ') || 'Unknown',
-        browser: `${ua.browser.name || 'Unknown'} ${ua.browser.version || ''}`.trim(),
-        os: `${ua.os.name || 'Unknown'} ${ua.os.version || ''}`.trim()
-    });
-    saveAnalytics();
+    const route = typeof req.body?.path === 'string' && req.body.path.startsWith('/')
+        ? stripGatewayPrefix(req.body.path).slice(0, 1024)
+        : '/';
+    recordVisit(req, res, route);
     res.json({ success: true });
 });
 
@@ -1124,6 +1141,7 @@ app.post('/api/xun/restore', checkAuth, upload.single('file'), (req, res) => {
         if (!db.notices) db.notices = [];
         db.settings = { ...db.settings, security };
         if (!db.submissions) db.submissions = [];
+        if (!db.drafts) db.drafts = [];
 
         saveData();
 
@@ -1172,11 +1190,14 @@ app.get('/api/analytics/visits', checkAuth, (req, res) => {
     const startIndex = (page - 1) * limit;
     const endIndex = page * limit;
     
-    const allVisits = [...analytics.visits].reverse();
+    const knownIpOnly = req.query.knownIpOnly === 'true';
+    const allVisits = knownIpOnly ? analytics.visits.filter(visit => isKnownIp(visit.ip)) : [...analytics.visits];
+    allVisits.reverse();
     const results = allVisits.slice(startIndex, endIndex);
     
     res.json({
         total: allVisits.length,
+        ...(knownIpOnly ? { overallTotal: analytics.visits.length } : {}),
         page,
         limit,
         totalPages: Math.ceil(allVisits.length / limit),
@@ -1218,7 +1239,124 @@ app.delete('/api/comments/:appId/:commentId', checkAuth, (req, res) => {
     }
 });
 
-// Upload with APK Parsing
+// --- APK Parsing ---
+// app-info-parser 能解析资源表（应用名、图标路径）；部分 APK 的资源表格式特殊会抛错，
+// 这时退回 adbkit-apkreader 只读清单，再用文件名规则在包里找图标。
+const APK_ICON_ENTRY_RE = /(^|\/)res\/.*(ic_launcher|app_icon|icon|logo).*\.(png|webp|jpg|jpeg)$/i;
+const APK_ICON_MAX_BYTES = 8 * 1024 * 1024;
+
+const readApkEntries = (filePath) => new Promise((resolve, reject) => {
+    yauzl.open(filePath, { lazyEntries: true, autoClose: false }, (err, zip) => {
+        if (err) return reject(err);
+        const entries = new Map();
+        zip.on('entry', entry => {
+            if (!entry.fileName.endsWith('/')) entries.set(entry.fileName, entry);
+            zip.readEntry();
+        });
+        zip.on('end', () => resolve({ zip, entries }));
+        zip.on('error', reject);
+        zip.readEntry();
+    });
+});
+
+const readZipEntry = (zip, entry) => new Promise((resolve, reject) => {
+    zip.openReadStream(entry, (err, stream) => {
+        if (err) return reject(err);
+        const chunks = [];
+        stream.on('data', chunk => chunks.push(chunk));
+        stream.on('end', () => resolve(Buffer.concat(chunks)));
+        stream.on('error', reject);
+    });
+});
+
+// 优先用清单里解析出的图标路径，取体积最大的一张（通常是高密度版本）
+const extractApkIcon = async (filePath, iconPaths) => {
+    const { zip, entries } = await readApkEntries(filePath);
+    try {
+        const usable = entry => entry && entry.uncompressedSize > 0 && entry.uncompressedSize <= APK_ICON_MAX_BYTES;
+        let candidates = (iconPaths || []).map(name => entries.get(name)).filter(usable);
+        if (!candidates.length) {
+            candidates = [...entries.values()].filter(entry => usable(entry) && APK_ICON_ENTRY_RE.test(entry.fileName));
+        }
+        if (!candidates.length) return null;
+        candidates.sort((a, b) => b.uncompressedSize - a.uncompressedSize);
+        const best = candidates[0];
+        const buffer = await readZipEntry(zip, best);
+        return { buffer, ext: path.extname(best.fileName).toLowerCase() || '.png' };
+    } finally {
+        zip.close();
+    }
+};
+
+// kind: 'apk' 走资源表 + 清单 + 包内图标；'ipa' 直接读 Info.plist，图标由解析库转换后内联返回
+const parsePackageFile = async (filePath, kind) => {
+    const { size } = fs.statSync(filePath);
+    const info = {
+        packageName: '',
+        versionName: '',
+        versionCode: '',
+        label: '',
+        icon: null,
+        sizeBytes: size,
+        size: formatFileSize(size),
+        parsed: false
+    };
+
+    let iconPaths = [];
+    let inlineIcon = '';
+    if (kind === 'ipa') {
+        try {
+            const parsed = await new AppInfoParser(filePath).parse();
+            info.packageName = parsed.CFBundleIdentifier || '';
+            info.versionName = parsed.CFBundleShortVersionString ? String(parsed.CFBundleShortVersionString) : '';
+            info.versionCode = parsed.CFBundleVersion || '';
+            info.label = String(parsed.CFBundleDisplayName || parsed.CFBundleName || '').trim();
+            inlineIcon = typeof parsed.icon === 'string' ? parsed.icon : '';
+        } catch (err) {
+            console.error('IPA 解析失败:', err.message);
+        }
+    } else {
+        try {
+            const parsed = await new AppInfoParser(filePath).parse();
+            info.packageName = parsed.package || '';
+            info.versionName = parsed.versionName ? String(parsed.versionName) : '';
+            info.versionCode = parsed.versionCode ?? '';
+            info.label = typeof parsed.application?.label === 'string' ? parsed.application.label.trim() : '';
+            iconPaths = Array.isArray(parsed.application?.icon) ? parsed.application.icon : [];
+            inlineIcon = typeof parsed.icon === 'string' ? parsed.icon : '';
+        } catch (err) {
+            console.error('APK 资源表解析失败，改用清单解析:', err.message);
+        }
+
+        if (!info.packageName || !info.versionName) {
+            try {
+                const manifest = await (await ApkReader.open(filePath)).readManifest();
+                info.packageName = info.packageName || manifest.package || '';
+                info.versionName = info.versionName || (manifest.versionName ? String(manifest.versionName) : '');
+                info.versionCode = info.versionCode || manifest.versionCode || '';
+            } catch (err) {
+                console.error('APK 清单解析失败:', err.message);
+            }
+        }
+
+        try {
+            info.icon = await extractApkIcon(filePath, iconPaths);
+        } catch (err) {
+            console.error('APK 图标提取失败:', err.message);
+        }
+    }
+
+    if (!info.icon && inlineIcon.startsWith('data:image/')) {
+        const [meta, base64] = inlineIcon.split(',');
+        const ext = (meta.match(/data:image\/(\w+)/) || [])[1] || 'png';
+        info.icon = { buffer: Buffer.from(base64, 'base64'), ext: `.${ext}` };
+    }
+
+    info.parsed = Boolean(info.packageName || info.versionName || info.icon);
+    return info;
+};
+
+// Upload with package parsing
 app.post('/api/upload', checkAuth, upload.single('file'), async (req, res) => {
     if (!req.file) {
         return res.status(400).json({ message: 'No file uploaded' });
@@ -1226,115 +1364,74 @@ app.post('/api/upload', checkAuth, upload.single('file'), async (req, res) => {
     // Store a stable, relative URL regardless of the process working directory or OS.
     const fileUrl = getUploadUrl(req.file.path);
     const filePath = req.file.path;
-    
+    const size = formatFileSize(req.file.size);
+    const platform = detectPlatform(req.file.originalname) || 'PC';
+
     let apkInfo = null;
+    const kind = /\.apk$/i.test(req.file.originalname) ? 'apk' : /\.ipa$/i.test(req.file.originalname) ? 'ipa' : '';
 
-    if (req.file.originalname.match(/\.(apk|png|jpg|jpeg|gif|webp|svg)$/i)) {
-        if (req.file.originalname.endsWith('.apk')) {
-            try {
-                const reader = await ApkReader.open(filePath);
-                const manifest = await reader.readManifest();
-                
-                // Better label extraction: manifest.application.label can be a string or resource ID
-                // If it's a resource ID, we might need to resolve it (adbkit-apkreader might do this automatically or we need a helper)
-                // For now, let's log what we get
-                console.log("APK Manifest Label:", manifest.application.label);
+    if (kind) {
+        try {
+            const parsed = await parsePackageFile(filePath, kind);
+            apkInfo = {
+                packageName: parsed.packageName,
+                versionCode: parsed.versionCode,
+                versionName: parsed.versionName,
+                label: parsed.label,
+                size: parsed.size,
+                sizeBytes: parsed.sizeBytes,
+                parsed: parsed.parsed,
+                platform: kind === 'ipa' ? 'iOS' : 'Android',
+                iconUrl: ''
+            };
 
-                let label = 'Unknown App';
-                if (typeof manifest.application.label === 'string') {
-                    // Check if it looks like a resource ID (e.g. @string/app_name or @0x7f...)
-                    if (manifest.application.label.startsWith('@')) {
-                        // Try to resolve resource
-                        try {
-                            const resources = await reader.readResources();
-                            // Handle hex or string ID
-                            const id = manifest.application.label; // e.g. "@0x7f090001" or "@string/app_name"
-                            const resolved = resources.resolve(id);
-                            if (resolved) {
-                                // Resolved can be array of values (locales), take first or default
-                                if (Array.isArray(resolved)) {
-                                    label = resolved[0].value || resolved[0];
-                                } else {
-                                    label = resolved;
-                                }
-                            }
-                        } catch (resErr) {
-                            console.error("Resource resolution failed:", resErr);
-                            // Fallback: try to guess or leave as is (though user saw ID)
-                            label = 'Unknown App (Resource ID)';
-                        }
-                    } else {
-                        label = manifest.application.label;
-                    }
-                } else if (Array.isArray(manifest.application.label) && manifest.application.label.length > 0) {
-                    label = manifest.application.label[0];
-                } else if (typeof manifest.application.label === 'number') {
-                     // If it is a raw number resource ID
-                     try {
-                        const resources = await reader.readResources();
-                        const resolved = resources.resolve(manifest.application.label);
-                        if (resolved) {
-                            if (Array.isArray(resolved)) {
-                                label = resolved[0].value || resolved[0]; // Usually value property has the string
-                            } else {
-                                label = resolved;
-                            }
-                        }
-                     } catch (resErr) {
-                         console.error("Resource resolution failed for number ID:", resErr);
-                     }
-                }
-
-                apkInfo = {
-                    packageName: manifest.package,
-                    versionCode: manifest.versionCode,
-                    versionName: manifest.versionName,
-                    label: label
-                };
-
-                // Extract Icon
-                try {
-                    const iconBuffer = await reader.readIcon();
-                    if (iconBuffer) {
-                        const iconFilename = `icon-${Date.now()}.png`;
-                        const iconPath = path.join(path.dirname(filePath), iconFilename);
-                        fs.writeFileSync(iconPath, iconBuffer);
-                        
-                        // Construct URL robustly
-                        // The file is saved in uploads/Category/AppName/ (if provided) or uploads/
-                        // We want the path relative to uploads root
-                        
-                        // Get path relative to the 'uploads' directory
-                        const uploadsDir = UPLOADS_DIR;
-                        let relativePath = path.relative(uploadsDir, iconPath);
-                        
-                        // Normalize to forward slashes for URL
-                        relativePath = relativePath.split(path.sep).join('/');
-                        
-                        apkInfo.iconUrl = `/uploads/${relativePath}`;
-                    }
-                } catch (iconErr) {
-                    console.error("Error extracting icon from APK:", iconErr);
-                }
-                
-                // Check for duplicates
-                const existingApp = db.apps.find(a => a.packageName === apkInfo.packageName);
-                if (existingApp) {
-                    apkInfo.existingAppId = existingApp.id;
-                    apkInfo.existingAppName = existingApp.name;
-                    apkInfo.existingVersion = existingApp.version;
-                }
-
-            } catch (err) {
-                console.error("Error parsing APK", err);
+            if (parsed.icon) {
+                const iconPath = path.join(path.dirname(filePath), `icon-${Date.now()}${parsed.icon.ext}`);
+                fs.writeFileSync(iconPath, parsed.icon.buffer);
+                apkInfo.iconUrl = getUploadUrl(iconPath);
             }
+
+            // Check for duplicates
+            const existingApp = db.apps.find(a => a.packageName && a.packageName === apkInfo.packageName);
+            if (existingApp) {
+                apkInfo.existingAppId = existingApp.id;
+                apkInfo.existingAppName = existingApp.name;
+                apkInfo.existingVersion = existingApp.version;
+            }
+        } catch (err) {
+            console.error("Error parsing package", err);
         }
     }
 
-    res.json({ url: fileUrl, apkInfo });
+    res.json({ url: fileUrl, size, platform, apkInfo });
 });
 
 // --- Apps ---
+const buildAppRecord = (fields) => {
+    let id = Date.now();
+    while (db.apps.some(app => Number(app.id) === id)) id += 1;
+    const today = new Date().toISOString().split('T')[0];
+    return {
+        ...fields,
+        id,
+        isPinned: fields.isPinned || false,
+        sortOrder: fields.sortOrder || 0,
+        platform: fields.platform || 'Android',
+        rating: fields.rating || 0,
+        isVisible: fields.isVisible !== false,
+        downloads: "0",
+        comments: [],
+        updatedAt: today,
+        versions: fields.versions || [{
+            version: fields.version,
+            code: 1,
+            size: fields.size,
+            downloadUrl: fields.downloadUrl,
+            date: today
+        }]
+    };
+};
+
 const createApp = (req, res) => {
     const fields = req.body;
     const submissionId = req.params.id;
@@ -1349,31 +1446,11 @@ const createApp = (req, res) => {
         }
     }
 
-    let id = Date.now();
-    while (db.apps.some(app => Number(app.id) === id)) id += 1;
-    const newApp = {
-        ...fields,
-        id,
-        isPinned: req.body.isPinned || false,
-        sortOrder: req.body.sortOrder || 0,
-        platform: req.body.platform || 'Android',
-        rating: req.body.rating || 0,
-        isVisible: req.body.isVisible !== false,
-        downloads: "0",
-        comments: [],
-        updatedAt: new Date().toISOString().split('T')[0],
-        versions: req.body.versions || [{
-            version: req.body.version,
-            code: 1,
-            size: req.body.size,
-            downloadUrl: req.body.downloadUrl,
-            date: new Date().toISOString().split('T')[0]
-        }]
-    };
+    const newApp = buildAppRecord(fields);
     const nextData = { ...db, apps: [...db.apps, newApp] };
     if (submission) {
         nextData.submissions = db.submissions.map(item => item === submission
-            ? { ...item, status: 'approved', publishedAppId: id }
+            ? { ...item, status: 'approved', publishedAppId: newApp.id }
             : item);
     }
     saveData(nextData);
@@ -1533,6 +1610,206 @@ app.delete('/api/apps/:id', checkAuth, (req, res) => {
     }
 });
 
+// --- Drafts ---
+app.get('/api/xun/drafts', checkAuth, (req, res) => {
+    const drafts = [...db.drafts].sort((a, b) => new Date(b.savedAt || 0) - new Date(a.savedAt || 0));
+    res.json(drafts);
+});
+
+app.post('/api/xun/drafts', checkAuth, (req, res) => {
+    const body = req.body && typeof req.body === 'object' ? req.body : {};
+    const fields = { ...body };
+    const hasId = fields.id !== undefined && fields.id !== null && fields.id !== '';
+    const id = hasId ? Number(fields.id) : null;
+    delete fields.id;
+    const savedAt = new Date().toISOString();
+
+    if (id !== null) {
+        const index = db.drafts.findIndex(draft => Number(draft.id) === id);
+        if (index === -1) return res.status(404).json({ message: '草稿不存在' });
+        db.drafts[index] = { ...db.drafts[index], ...fields, id, savedAt };
+        saveData();
+        return res.json(db.drafts[index]);
+    }
+
+    const draft = { ...fields, id: Date.now(), savedAt };
+    db.drafts.push(draft);
+    saveData();
+    res.status(201).json(draft);
+});
+
+app.delete('/api/xun/drafts/:id', checkAuth, (req, res) => {
+    const index = db.drafts.findIndex(draft => String(draft.id) === String(req.params.id));
+    if (index === -1) return res.status(404).json({ message: '草稿不存在' });
+    db.drafts.splice(index, 1);
+    saveData();
+    res.json({ message: '草稿已删除' });
+});
+
+// 草稿批量操作：删除、批量改分类/系统标识、直接发布
+app.post('/api/xun/drafts/batch', checkAuth, (req, res) => {
+    const ids = Array.isArray(req.body.ids) ? req.body.ids.map(Number).filter(id => Number.isFinite(id)) : [];
+    const action = req.body.action;
+    const selected = db.drafts.filter(draft => ids.includes(Number(draft.id)));
+    if (!selected.length) return res.status(404).json({ message: '没有选中草稿' });
+
+    if (action === 'delete') {
+        db.drafts = db.drafts.filter(draft => !ids.includes(Number(draft.id)));
+        saveData();
+        return res.json({ updated: selected.length });
+    }
+
+    if (action === 'update') {
+        const category = typeof req.body.category === 'string' ? req.body.category.trim() : '';
+        const platform = typeof req.body.platform === 'string' ? req.body.platform.trim() : '';
+        if (!category && !platform) return res.status(400).json({ message: '请选择要修改的分类或系统' });
+        if (category && !db.categories.some(item => item.name === category)) return res.status(400).json({ message: '分类不存在' });
+        if (platform && !PLATFORMS.includes(platform)) return res.status(400).json({ message: '系统标识无效' });
+        const savedAt = new Date().toISOString();
+        db.drafts = db.drafts.map(draft => ids.includes(Number(draft.id))
+            ? { ...draft, ...(category ? { category } : {}), ...(platform ? { platform } : {}), savedAt }
+            : draft);
+        saveData();
+        return res.json({ updated: selected.length });
+    }
+
+    if (action === 'publish') {
+        const published = [];
+        for (const draft of selected) {
+            const { id, sourceFile, savedAt, ...fields } = draft;
+            // 逐个入库，保证同一毫秒创建的多个应用也能拿到不重复的 ID
+            const app = buildAppRecord(fields);
+            db.apps.push(app);
+            published.push(app);
+        }
+        db.drafts = db.drafts.filter(draft => !ids.includes(Number(draft.id)));
+        saveData();
+        return res.json({ published: published.length });
+    }
+
+    return res.status(400).json({ message: '未知操作' });
+});
+
+// --- Import a local package folder ---
+const IMPORT_FILE_RE = /\.(apk|xapk|apks|ipa|exe|msi|msix|dmg|pkg|deb|rpm|appimage|snap|flatpak|zip|7z|rar)$/i;
+const IMPORT_MAX_FILES = 200;
+const IMPORT_MAX_DEPTH = 4;
+
+const collectPackageFiles = (folder, depth = 0, found = []) => {
+    if (depth > IMPORT_MAX_DEPTH || found.length >= IMPORT_MAX_FILES) return found;
+    let entries = [];
+    try {
+        entries = fs.readdirSync(folder, { withFileTypes: true });
+    } catch (err) {
+        console.error('读取文件夹失败:', folder, err.message);
+        return found;
+    }
+    for (const entry of entries) {
+        if (found.length >= IMPORT_MAX_FILES) break;
+        if (entry.name.startsWith('.')) continue;
+        const full = path.join(folder, entry.name);
+        if (entry.isDirectory()) collectPackageFiles(full, depth + 1, found);
+        else if (entry.isFile() && (IMPORT_FILE_RE.test(entry.name) || /\.tar\.gz$/i.test(entry.name))) found.push(full);
+    }
+    return found;
+};
+
+app.post('/api/xun/import-folder', checkAuth, async (req, res) => {
+    const rawPath = typeof req.body.path === 'string' ? req.body.path.trim() : '';
+    const mode = req.body.mode === 'publish' ? 'publish' : 'draft';
+    const category = typeof req.body.category === 'string' ? req.body.category.trim() : '';
+    if (!rawPath) return res.status(400).json({ message: '请输入文件夹路径' });
+    if (!category) return res.status(400).json({ message: '请选择分类' });
+    if (!db.categories.some(item => item.name === category)) return res.status(400).json({ message: '分类不存在' });
+
+    const folder = path.resolve(rawPath);
+    let stats;
+    try {
+        stats = fs.statSync(folder);
+    } catch {
+        return res.status(404).json({ message: '文件夹不存在或无法访问' });
+    }
+    if (!stats.isDirectory()) return res.status(400).json({ message: '该路径不是文件夹' });
+
+    const files = collectPackageFiles(folder);
+    const items = [];
+    let imported = 0;
+
+    for (const file of files) {
+        const fileName = path.basename(file);
+        try {
+            const kind = /\.apk$/i.test(fileName) ? 'apk' : /\.ipa$/i.test(fileName) ? 'ipa' : '';
+            const parsed = kind ? await parsePackageFile(file, kind) : null;
+            const packageName = parsed ? parsed.packageName : '';
+            const version = parsed ? parsed.versionName : '';
+            const name = (parsed && parsed.label) || fileName.replace(/\.(tar\.gz|[^.]+)$/i, '');
+            const size = parsed ? parsed.size : formatFileSize(fs.statSync(file).size);
+            const platform = detectPlatform(fileName) || 'PC';
+
+            const duplicated = db.apps.some(app => packageName
+                ? app.packageName === packageName && (app.version || '') === version
+                : app.name === name && app.size === size)
+                || db.drafts.some(draft => draft.sourceFile === file
+                    || (packageName && draft.packageName === packageName && (draft.version || '') === version));
+            if (duplicated) {
+                items.push({ file: fileName, status: 'skipped', reason: '已存在相同安装包' });
+                continue;
+            }
+
+            const targetDir = path.join(UPLOADS_DIR, safeFolderSegment(category) || 'Uncategorized', safeFolderSegment(name) || 'Unnamed');
+            fs.mkdirSync(targetDir, { recursive: true });
+            const target = path.join(targetDir, `${Date.now()}-${fileName.replace(/[^\w.\-\u4e00-\u9fa5 ]/g, '_')}`);
+            await fs.promises.copyFile(file, target);
+
+            let iconUrl = '';
+            if (parsed && parsed.icon) {
+                const iconPath = path.join(targetDir, `icon-${Date.now()}${parsed.icon.ext}`);
+                fs.writeFileSync(iconPath, parsed.icon.buffer);
+                iconUrl = getUploadUrl(iconPath);
+            }
+
+            const entry = {
+                name,
+                description: '',
+                category,
+                developer: '',
+                version,
+                size,
+                icon: iconUrl,
+                downloadUrl: getUploadUrl(target),
+                screenshots: [],
+                platform,
+                packageName,
+                isPinned: false,
+                sortOrder: 0,
+                isVisible: true
+            };
+
+            if (mode === 'publish') {
+                db.apps.push(buildAppRecord(entry));
+            } else {
+                db.drafts.push({ ...entry, sourceFile: file, id: Date.now(), savedAt: new Date().toISOString() });
+            }
+            imported += 1;
+            items.push({ file: fileName, status: 'imported', name, version, size, parsed: Boolean(parsed && parsed.parsed) });
+        } catch (err) {
+            console.error('导入安装包失败:', file, err.message);
+            items.push({ file: fileName, status: 'failed', reason: err.message });
+        }
+    }
+
+    if (imported > 0) saveData();
+    res.json({
+        mode,
+        total: files.length,
+        imported,
+        skipped: items.filter(item => item.status === 'skipped').length,
+        failed: items.filter(item => item.status === 'failed').length,
+        truncated: files.length >= IMPORT_MAX_FILES,
+        items
+    });
+});
+
 // --- Submissions ---
 app.post('/api/submissions/:id/approve', checkAuth, createApp);
 
@@ -1620,13 +1897,69 @@ app.delete('/api/submissions/:id', checkAuth, (req, res) => {
 });
 
 // --- Categories ---
+// 分类最多三级：顶级(1) → 二级(2) → 三级(3)。应用按分类名归属，所以分类名保持全局唯一。
+const CATEGORY_MAX_LEVEL = 3;
+
+function categoryChildren(id) {
+    return db.categories.filter(category => category.parentId != null && String(category.parentId) === String(id));
+}
+
+// 分类自身所在的层级，顶级为 1
+function categoryLevel(id) {
+    let level = 0;
+    let current = db.categories.find(category => String(category.id) === String(id));
+    const seen = new Set();
+    while (current && !seen.has(String(current.id))) {
+        seen.add(String(current.id));
+        level += 1;
+        current = current.parentId == null ? null : db.categories.find(category => String(category.id) === String(current.parentId));
+    }
+    return level;
+}
+
+// 以该分类为根的子树共有几层
+function categoryHeight(id, seen = new Set()) {
+    if (seen.has(String(id))) return 1;
+    seen.add(String(id));
+    const children = categoryChildren(id);
+    return children.length ? 1 + Math.max(...children.map(child => categoryHeight(child.id, seen))) : 1;
+}
+
+// 分类名 + 全部后代分类名，用于按上级分类筛选应用
+function categoryBranchNames(name) {
+    const names = new Set([name]);
+    const queue = db.categories.filter(category => category.name === name).map(category => category.id);
+    while (queue.length) {
+        const parentId = queue.shift();
+        categoryChildren(parentId).forEach(child => {
+            if (names.has(child.name)) return;
+            names.add(child.name);
+            queue.push(child.id);
+        });
+    }
+    return names;
+}
+
+// 校验上级分类，返回 { parentId } 或 { error }
+function resolveCategoryParent(rawParentId, selfId) {
+    if (rawParentId === undefined || rawParentId === null || rawParentId === '') return { parentId: null };
+    const parent = db.categories.find(category => String(category.id) === String(rawParentId));
+    if (!parent) return { error: '上级分类不存在' };
+    if (selfId != null && String(parent.id) === String(selfId)) return { error: '不能把分类设为自己的上级' };
+    const height = selfId == null ? 1 : categoryHeight(selfId);
+    if (categoryLevel(parent.id) + height > CATEGORY_MAX_LEVEL) return { error: `分类最多支持 ${CATEGORY_MAX_LEVEL} 级` };
+    return { parentId: parent.id };
+}
+
 app.post('/api/categories', checkAuth, (req, res) => {
     const name = typeof req.body.name === 'string' ? req.body.name.trim() : '';
     if (!name) return res.status(400).json({ message: '请输入分类名称' });
     if (db.categories.some(item => item.name === name)) {
         return res.status(409).json({ message: '分类名称已存在' });
     }
-    const newCat = { ...req.body, id: Date.now(), name };
+    const parent = resolveCategoryParent(req.body.parentId, null);
+    if (parent.error) return res.status(400).json({ message: parent.error });
+    const newCat = { ...req.body, id: Date.now(), name, parentId: parent.parentId };
     db.categories.push(newCat);
     saveData();
     res.status(201).json(newCat);
@@ -1644,7 +1977,13 @@ app.put('/api/categories/:id', checkAuth, (req, res) => {
         if (name !== category.name && db.categories.some(item => item.name === name)) {
             return res.status(409).json({ message: '分类名称已存在' });
         }
-        const updatedCategory = { ...category, ...req.body, id: category.id, name };
+        let parentId = category.parentId ?? null;
+        if (req.body.parentId !== undefined) {
+            const parent = resolveCategoryParent(req.body.parentId, category.id);
+            if (parent.error) return res.status(400).json({ message: parent.error });
+            parentId = parent.parentId;
+        }
+        const updatedCategory = { ...category, ...req.body, id: category.id, name, parentId };
         const categories = [...db.categories];
         categories[index] = updatedCategory;
         const nextData = { ...db, categories };
@@ -1652,6 +1991,7 @@ app.put('/api/categories/:id', checkAuth, (req, res) => {
             const rename = item => item.category === category.name ? { ...item, category: name } : item;
             nextData.apps = db.apps.map(rename);
             nextData.submissions = db.submissions.map(rename);
+            nextData.drafts = db.drafts.map(rename);
         }
         saveData(nextData);
         db = nextData;
@@ -1664,6 +2004,9 @@ app.put('/api/categories/:id', checkAuth, (req, res) => {
 app.delete('/api/categories/:id', checkAuth, (req, res) => {
     const index = db.categories.findIndex(c => c.id == req.params.id);
     if (index !== -1) {
+        if (categoryChildren(db.categories[index].id).length) {
+            return res.status(409).json({ message: '请先删除该分类下的子分类' });
+        }
         db.categories.splice(index, 1);
         saveData();
         res.json({ message: 'Category deleted' });
@@ -1766,12 +2109,21 @@ function publicSiteSettings() {
 }
 
 app.get('/api/settings', (req, res) => {
+    // 设置必须实时：被浏览器/代理缓存会让“关闭随机图”后仍然读到旧的开启状态，背景图先闪一下再消失
+    res.set('Cache-Control', 'no-store, no-cache, must-revalidate');
     res.json(publicSiteSettings());
 });
 
 app.put('/api/settings', checkAuth, (req, res) => {
     const updates = Object.fromEntries(['logo', 'title', 'showAdminLink', 'enableApiBackground', 'apiBackgroundUrl']
         .filter(key => Object.hasOwn(req.body, key)).map(key => [key, req.body[key]]));
+    if (Object.hasOwn(req.body, 'pageAnimation')) {
+        const value = req.body.pageAnimation;
+        if (!PAGE_ANIMATIONS.includes(value)) return res.status(400).json({ message: '动画效果无效' });
+        updates.pageAnimation = value;
+    }
+    // 轮播图总开关：关闭后首页不显示轮播图
+    if (typeof req.body.showBanners === 'boolean') updates.showBanners = req.body.showBanners;
     db.settings = { ...db.settings, ...updates };
     saveData();
     res.json(publicSiteSettings());
@@ -1849,9 +2201,13 @@ app.get('/api/download/:id/file', (req, res) => {
     let url;
     try { url = new URL(rawUrl, origin); } catch { return res.status(404).json({ message: '下载链接无效' }); }
     if (!['http:', 'https:'].includes(url.protocol)) return res.status(404).json({ message: '下载链接无效' });
-    if (policy && packageKey(rawUrl, req)) {
+    if ((policy || GATEWAY_PREFIX) && packageKey(rawUrl, req)) {
         url = new URL(url.pathname + url.search + url.hash, origin);
-        url.searchParams.set('downloadToken', req.query.downloadToken);
+        if (policy) url.searchParams.set('downloadToken', req.query.downloadToken);
+        if (GATEWAY_PREFIX) {
+            const localPath = stripGatewayPrefix(url.pathname) + url.search + url.hash;
+            return res.set('Referrer-Policy', 'no-referrer').redirect(GATEWAY_PREFIX + localPath);
+        }
     }
     res.set('Referrer-Policy', 'no-referrer').redirect(url.href);
 });
@@ -2151,7 +2507,7 @@ function renderSeoPage(req, res, page) {
     if (Array.isArray(appList) && appList.length) {
         seedBody += `<h2 style="font-size:18px">全部应用</h2><ul>`
             + appList.map(a =>
-                `<li><a href="/app/${encodeURIComponent(a.id)}">${escHtml(a.name)}</a>`
+                `<li><a href="${GATEWAY_PREFIX}/app/${encodeURIComponent(a.id)}">${escHtml(a.name)}</a>`
                 + (a.description ? ` — ${escHtml(String(a.description).slice(0, 60))}` : '')
                 + `</li>`
             ).join('')
@@ -2167,13 +2523,14 @@ function renderSeoPage(req, res, page) {
         .replace('</head>', () => `  ${head}\n  </head>`)
         .replace('<div id="root"></div>', () => `<div id="root"></div>${seed}`);
 
+    if (req.method === 'GET') recordVisit(req, res, req.path);
     res.setHeader('Content-Type', 'text/html; charset=utf-8');
     if (!res.hasHeader('Cache-Control')) res.setHeader('Cache-Control', 'no-cache');
     res.status(200).send(html);
 }
 
 function publicOrigin(req) {
-    return process.env.APPLIANCE_MODE === '1' && !process.env.SITE_ORIGIN ? requestOrigin(req) : SITE_ORIGIN;
+    return (process.env.APPLIANCE_MODE === '1' && !process.env.SITE_ORIGIN ? requestOrigin(req) : SITE_ORIGIN) + GATEWAY_PREFIX;
 }
 
 function buildSitemap(db, origin) {
@@ -2276,6 +2633,8 @@ app.use((req, res, next) => {
     });
 });
 
-app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Server is running on http://0.0.0.0:${PORT}`);
-});
+if (SOCKET_PATH) {
+    app.listen(SOCKET_PATH, () => console.log(`Server listening on Unix socket ${SOCKET_PATH}`));
+} else {
+    app.listen(PORT, HOST, () => console.log(`Server is running on http://${HOST}:${PORT}`));
+}

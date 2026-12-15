@@ -69,6 +69,8 @@
 
 html {
   scroll-behavior: smooth;
+  /* 兜底：任何元素超出宽度时都不允许视口横向滑动（clip 不会像 hidden 那样产生滚动容器） */
+  overflow-x: clip;
 }
 
 html.dark {
@@ -207,6 +209,7 @@ textarea:focus-visible,
   padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
 }
 
+/* 经典窗口展开动画用到的变量与分层；其他动画预设由 AnimatedRoutes 内联驱动，不走这里 */
 .home-route-stage {
   --app-background-blur: 6px;
   --home-launch-transform: translateY(9px) scale(0.977);

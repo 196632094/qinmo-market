@@ -1,3 +1,6 @@
+// 应用打开/关闭的动画预设；具体参数在 src/utils/pageAnimations.ts
+export type PageAnimationKey = 'classic' | 'ios' | 'sheet' | 'fade' | 'zoom' | 'blur';
+
 export interface Comment {
   id: string;
   user: string;
@@ -19,6 +22,8 @@ export interface Version {
   date: string;
 }
 
+export type Platform = 'Android' | 'iOS' | 'Windows' | 'macOS' | 'Linux' | 'PC';
+
 export interface AppData {
   id: number;
   name: string;
@@ -38,7 +43,7 @@ export interface AppData {
   packageName?: string;
   isPinned?: boolean;
   sortOrder?: number;
-  platform?: 'Android' | 'PC';
+  platform?: Platform;
   ratingCount?: number;
   isVisible?: boolean;
   hasDownloadPassword?: boolean;
@@ -56,7 +61,7 @@ export interface Submission {
   downloadUrl: string;
   screenshots: string[];
   status: 'pending' | 'approved' | 'rejected';
-  platform?: 'Android' | 'PC';
+  platform?: Platform;
   date: string;
 }
 
@@ -64,6 +69,27 @@ export interface Category {
   id: number;
   name: string;
   sort?: number;
+  parentId?: number | null;
+}
+
+export interface ApkInfo {
+  packageName: string;
+  versionCode: number | string;
+  versionName: string;
+  label: string;
+  size: string;
+  sizeBytes: number;
+  parsed: boolean;
+  iconUrl: string;
+  existingAppId?: number;
+  existingAppName?: string;
+  existingVersion?: string;
+}
+
+export interface Draft extends Partial<AppData> {
+  id: number;
+  savedAt: string;
+  sourceFile?: string;
 }
 
 export interface Banner {
@@ -84,7 +110,7 @@ export interface Notice {
 }
 
 export interface AnalyticsVisit {
-  ip: string;
+  ip: string | null;
   date: string;
   time: string;
   device: string;
@@ -96,7 +122,7 @@ export interface AnalyticsVisit {
 export interface AnalyticsDownload {
   appId: number;
   appName: string;
-  ip: string;
+  ip: string | null;
   time: string;
   device: string;
   browser: string;
@@ -119,5 +145,7 @@ export interface SiteSettings {
   showAdminLink?: boolean;
   enableApiBackground?: boolean;
   apiBackgroundUrl?: string;
+  showBanners?: boolean;
+  pageAnimation?: PageAnimationKey;
   security?: SecuritySettings;
 }

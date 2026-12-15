@@ -3,9 +3,10 @@ import { createPortal } from 'react-dom';
 import { useParams, useNavigate, useLocation } from 'react-router-dom';
 import axios from 'axios';
 import { AppData, Comment } from '../types';
-import { Star, ArrowLeft, Share2, Send, MessageSquare, Info, Download, History, Monitor, Smartphone, X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
+import { Star, ArrowLeft, Share2, Send, MessageSquare, Info, Download, History, X, ZoomIn, ZoomOut, ChevronLeft, ChevronRight } from 'lucide-react';
 import { motion, AnimatePresence, useIsPresent } from 'framer-motion';
 import { getApiUrl, getAssetUrl } from '../utils/api';
+import { isDesktopPlatform, platformIcon, platformLabel } from '../utils/platforms';
 import { SITE_NAME } from '../utils/siteBrand';
 import { AppDetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
@@ -28,6 +29,7 @@ const AppDetail: React.FC = () => {
   const initialApp = location.state?.app || cachedApp || null;
   
   const [app, setApp] = useState<AppData | null>(initialApp);
+  const PlatformIcon = platformIcon(app?.platform);
 
   useEffect(() => {
     if (isPresent && app?.name) {
@@ -368,8 +370,8 @@ const AppDetail: React.FC = () => {
                 <div data-detail-reveal="heading" className="flex-1 pt-1 md:hidden">
                     <h1 className="text-2xl font-bold text-gray-900 dark:text-white line-clamp-2">{app.name}</h1>
                     <div className="flex items-center gap-2 text-primary font-medium mt-1">
-                        {app.platform === 'PC' ? <Monitor className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
-                        {app.category}
+                        <PlatformIcon className="w-4 h-4" />
+                        {app.category} · {platformLabel(app.platform)}
                     </div>
                     <div className="flex items-center gap-4 mt-3">
                     <motion.button 
@@ -378,7 +380,7 @@ const AppDetail: React.FC = () => {
                         onClick={handleDownload}
                         className="flex-1 bg-primary text-white py-2 rounded-full font-bold shadow-soft transition-transform"
                     >
-                        安装
+                        {isDesktopPlatform(app.platform) ? '下载' : '安装'}
                     </motion.button>
                     </div>
                 </div>
@@ -390,8 +392,8 @@ const AppDetail: React.FC = () => {
                     <h1 className="text-4xl font-bold text-gray-900 dark:text-white">{app.name}</h1>
                     <div className="flex items-center gap-4 mt-2 text-gray-500 dark:text-gray-400">
                         <span className="flex items-center gap-1">
-                            {app.platform === 'PC' ? <Monitor className="w-4 h-4" /> : <Smartphone className="w-4 h-4" />}
-                            {app.category}
+                            <PlatformIcon className="w-4 h-4" />
+                            {app.category} · {platformLabel(app.platform)}
                         </span>
                         {app.developer && <span>•</span>}
                         {app.developer && <span>{app.developer}</span>}

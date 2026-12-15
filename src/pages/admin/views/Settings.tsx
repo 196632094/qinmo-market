@@ -5,6 +5,9 @@ import axios from 'axios';
 import { getApiUrl, getAssetUrl } from '../../../utils/api';
 import { motion } from 'framer-motion';
 import { useBackground } from '../../../components/BackgroundProvider';
+import PageAnimationModal from '../components/PageAnimationModal';
+import { DEFAULT_PAGE_ANIMATION, isPageAnimationKey, PAGE_ANIMATIONS, setPageAnimation } from '../../../utils/pageAnimations';
+import type { PageAnimationKey } from '../../../types';
 
 const API_URL = getApiUrl();
 
@@ -16,11 +19,17 @@ const Settings: React.FC = () => {
   const [showAdminLink, setShowAdminLink] = useState(true);
   const [enableApiBackground, setEnableApiBackground] = useState(false);
   const [apiBackgroundUrl, setApiBackgroundUrl] = useState('');
+  const [pageAnimation, setPageAnimationKey] = useState<PageAnimationKey>(DEFAULT_PAGE_ANIMATION);
+  const [savedAnimation, setSavedAnimation] = useState<PageAnimationKey>(DEFAULT_PAGE_ANIMATION);
+  const [animationModalOpen, setAnimationModalOpen] = useState(false);
+  const [animationSaved, setAnimationSaved] = useState(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
+
+  const currentAnimation = PAGE_ANIMATIONS.find(preset => preset.key === pageAnimation) ?? PAGE_ANIMATIONS[0];
 
   useEffect(() => {
     if (siteSettings) {
@@ -29,8 +38,37 @@ const Settings: React.FC = () => {
       setShowAdminLink(siteSettings.showAdminLink !== false); // Default true
       setEnableApiBackground(siteSettings.enableApiBackground || false);
       setApiBackgroundUrl(siteSettings.apiBackgroundUrl || '');
+      const key = isPageAnimationKey(siteSettings.pageAnimation) ? siteSettings.pageAnimation : DEFAULT_PAGE_ANIMATION;
+      setPageAnimationKey(key);
+      setSavedAnimation(key);
     }
   }, [siteSettings]);
+
+  // 弹窗里点一下就立即预览；确定才写进设置，取消则退回原来的动画
+  const previewAnimation = (key: PageAnimationKey) => {
+    setPageAnimationKey(key);
+    setPageAnimation(key);
+  };
+
+  const cancelAnimation = () => {
+    setPageAnimationKey(savedAnimation);
+    setPageAnimation(savedAnimation);
+    setAnimationModalOpen(false);
+  };
+
+  const confirmAnimation = async (key: PageAnimationKey) => {
+    try {
+      await axios.put(`${API_URL}/settings`, { pageAnimation: key }, getAuthHeader());
+      setSavedAnimation(key);
+      setPageAnimation(key);
+      setAnimationModalOpen(false);
+      setAnimationSaved(true);
+      window.setTimeout(() => setAnimationSaved(false), 2500);
+    } catch (error) {
+      console.error('Failed to save animation:', error);
+      alert('动画保存失败，请重试');
+    }
+  };
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     if (e.target.files && e.target.files.length > 0) {
@@ -226,6 +264,25 @@ const Settings: React.FC = () => {
              )}
           </div>
 
+          <div className="pt-4 border-t border-gray-100 dark:border-gray-700 space-y-3">
+            <h3 className="text-lg font-medium text-gray-800 dark:text-white">应用打开/关闭动画</h3>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-600">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{currentAnimation.label}</p>
+                <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{currentAnimation.description}</p>
+              </div>
+              <motion.button
+                type="button"
+                whileTap={{ scale: 0.96 }}
+                onClick={() => setAnimationModalOpen(true)}
+                className="shrink-0 rounded-xl bg-primary/10 px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/20"
+              >
+                选择动画
+              </motion.button>
+            </div>
+            {animationSaved && <p className="text-xs text-green-600 dark:text-green-400">动画已更新</p>}
+          </div>
+
           <div className="pt-4 border-t border-gray-100 dark:border-gray-700 flex justify-end">
             <motion.button 
               whileHover={{ scale: 1.02 }}
@@ -282,6 +339,14 @@ const Settings: React.FC = () => {
         <h2 className="text-xl font-bold text-gray-800 dark:text-white mb-6">账号安全</h2>
         <ChangePasswordForm />
       </div>
+
+      <PageAnimationModal
+        isOpen={animationModalOpen}
+        value={pageAnimation}
+        onPreview={previewAnimation}
+        onCancel={cancelAnimation}
+        onConfirm={confirmAnimation}
+      />
     </div>
   );
 };

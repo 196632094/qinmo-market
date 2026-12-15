@@ -1,9 +1,10 @@
 import React from 'react';
 import { AppData } from '../types';
-import { Star, Download, Pin, Monitor, Smartphone } from 'lucide-react';
-import { useNavigate } from 'react-router-dom';
+import { Star, Download, Pin } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import { getAssetUrl } from '../utils/api';
+import { isDesktopPlatform, platformIcon, platformLabel } from '../utils/platforms';
 import { useDownload } from './DownloadProvider';
 
 interface AppCardProps {
@@ -11,8 +12,8 @@ interface AppCardProps {
 }
 
 const AppCard: React.FC<AppCardProps> = ({ app }) => {
-  const navigate = useNavigate();
   const { download } = useDownload();
+  const PlatformIcon = platformIcon(app.platform);
 
   const handleDownload = (e: React.MouseEvent) => {
     e.stopPropagation();
@@ -34,14 +35,10 @@ const AppCard: React.FC<AppCardProps> = ({ app }) => {
         </div>
       )}
 
-      <a
-        href={`/app/${app.id}`}
+      <Link
+        to={`/app/${app.id}`}
+        state={{ app }}
         className="flex flex-1 flex-col gap-3 rounded-xl no-underline text-inherit"
-        onClick={(e) => {
-          if (e.metaKey || e.ctrlKey || e.shiftKey || e.button !== 0) return;
-          e.preventDefault();
-          navigate(`/app/${app.id}`, { state: { app } });
-        }}
         aria-label={`查看${app.name}详情`}
       >
         <div className="flex flex-1 flex-col items-center gap-3 md:flex-row md:items-start">
@@ -59,12 +56,12 @@ const AppCard: React.FC<AppCardProps> = ({ app }) => {
               <span className="font-semibold tabular-nums">{app.rating || '暂无'}</span>
             </div>
             <p className="flex items-center justify-center gap-1.5 text-xs text-gray-500 dark:text-gray-400 md:justify-start">
-              {app.platform === 'PC' ? <Monitor className="h-3.5 w-3.5 shrink-0" /> : <Smartphone className="h-3.5 w-3.5 shrink-0" />}
-              <span className="truncate">{app.category} · {app.size}</span>
+              <PlatformIcon className="h-3.5 w-3.5 shrink-0" />
+              <span className="truncate">{app.category} · {platformLabel(app.platform)} · {app.size}</span>
             </p>
           </div>
         </div>
-      </a>
+      </Link>
 
       <motion.button
         type="button"
@@ -72,7 +69,7 @@ const AppCard: React.FC<AppCardProps> = ({ app }) => {
         onClick={handleDownload}
         className="mt-auto flex w-full items-center justify-center gap-2 rounded-xl bg-primary/10 py-2 text-sm font-semibold text-primary transition-colors hover:bg-primary hover:text-white dark:bg-primary/20 dark:text-primary-400 dark:hover:bg-primary dark:hover:text-white"
       >
-        <Download className="h-4 w-4" /> {app.platform === 'PC' ? '下载' : '安装'}
+        <Download className="h-4 w-4" /> {isDesktopPlatform(app.platform) ? '下载' : '安装'}
       </motion.button>
     </motion.article>
   );

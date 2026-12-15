@@ -1,14 +1,68 @@
-import { useLocation, Routes, Route } from 'react-router-dom';
+import { Link, useLocation, Routes, Route } from 'react-router-dom';
 import { AnimatePresence, motion, useReducedMotion } from 'framer-motion';
-import { lazy, Suspense, useLayoutEffect, useRef } from 'react';
+import { lazy, Suspense, useEffect, useLayoutEffect, useRef, useState, type RefObject } from 'react';
 import Home from '../pages/Home';
 import AppDetail from '../pages/AppDetail';
-import { useBackground } from '../components/BackgroundProvider';
-import AppRouteTransition, { type RelatedAppSource } from './AppRouteTransition';
+import { useBackground } from './BackgroundProvider';
+import AppRouteTransition from './AppRouteTransition';
+import ClassicRouteTransition, { type RelatedAppSource } from './ClassicRouteTransition';
 import { useAdminRoute } from '../context/AdminRouteContext';
+import { usePageAnimation, type PageAnimationPreset } from '../utils/pageAnimations';
 
 const Admin = lazy(() => import('../pages/Admin'));
 const easeOutCubic = [0.22, 1, 0.36, 1] as const;
+// 后台和 404 盖住首页时，首页淡出并虚化
+const OVERLAY_STAGE = { opacity: 0, scale: 0.975, filter: 'blur(5px)' };
+
+interface HomeStageProps {
+  stageRef: RefObject<HTMLDivElement>;
+  preset: PageAnimationPreset;
+  isHome: boolean;
+  isAppRoute: boolean;
+  hidden: boolean;
+}
+
+// 经典动画用原来的 CSS 变量驱动；其他预设用 framer-motion，和详情页同一条曲线
+const HomeStage = ({ stageRef, preset, isHome, isAppRoute, hidden }: HomeStageProps) => {
+  const reduceMotion = useReducedMotion();
+
+  if (preset.classic) {
+    const still = reduceMotion || isHome;
+    return (
+      <div
+        ref={stageRef}
+        data-launch-background
+        className="home-route-stage"
+        style={{
+          opacity: isHome ? 1 : 0,
+          visibility: isHome || !isAppRoute ? 'visible' : 'hidden',
+          filter: still ? 'none' : isAppRoute ? 'blur(var(--app-background-blur))' : 'blur(5px)',
+          transform: still ? 'none' : isAppRoute ? 'var(--home-launch-transform)' : 'scale(0.975)',
+          pointerEvents: isHome ? 'auto' : 'none',
+          transition: reduceMotion ? 'none' : isAppRoute ? 'var(--home-launch-out)' : 'var(--home-launch-in)',
+        }}
+        aria-hidden={!isHome}
+      >
+        <Home />
+      </div>
+    );
+  }
+
+  const stageTarget = isHome ? preset.rest : isAppRoute ? preset.stage : OVERLAY_STAGE;
+  return (
+    <motion.div
+      ref={stageRef}
+      className="home-route-stage"
+      initial={false}
+      animate={stageTarget}
+      transition={reduceMotion ? { duration: 0.01 } : { duration: preset.duration, ease: preset.ease }}
+      style={{ visibility: hidden ? 'hidden' : 'visible', pointerEvents: isHome ? 'auto' : 'none' }}
+      aria-hidden={!isHome}
+    >
+      <Home />
+    </motion.div>
+  );
+};
 
 const AnimatedRoutes = () => {
   const location = useLocation();
@@ -18,59 +72,81 @@ const AnimatedRoutes = () => {
   const isAppRoute = location.pathname.startsWith('/app/');
   const isAdmin = adminRoute !== null && location.pathname.replace(/\/$/, '') === adminRoute;
   const { enableApiBackground } = useBackground();
+  const preset = usePageAnimation();
+  const isClassic = Boolean(preset.classic);
   const home = useRef<HTMLDivElement>(null);
   const initialLocationKey = useRef(location.key);
   const enteredLocation = useRef(location);
   const relatedSource: RelatedAppSource | undefined = location.state?.relatedSource;
   const returningToDetail = enteredLocation.current.state?.relatedSource?.pageKey === location.key;
+  // 首页被完全盖住后隐藏，省掉被遮住的整页渲染；回到首页时立刻恢复
+  const [covered, setCovered] = useState(false);
 
   useLayoutEffect(() => {
     if (home.current) home.current.inert = !isHome;
   }, [isHome]);
+
   useLayoutEffect(() => {
     const scene = home.current;
-    if (!scene || !isAppRoute || enteredLocation.current.pathname !== '/') return;
+    if (!scene || !isClassic || !isAppRoute || enteredLocation.current.pathname !== '/') return;
     scene.style.setProperty('--home-stage-origin', `${window.scrollY}px`);
-  }, [isAppRoute]);
+  }, [isAppRoute, isClassic]);
+
   useLayoutEffect(() => { enteredLocation.current = location; }, [location]);
+
+  useEffect(() => {
+    if (isHome || isClassic) {
+      setCovered(false);
+      return;
+    }
+    // 等盖住的动画播完再隐藏首页，中途隐藏会看到首页突然消失
+    const timer = window.setTimeout(() => setCovered(true), reduceMotion ? 0 : preset.duration * 1000 + 40);
+    return () => window.clearTimeout(timer);
+  }, [isHome, isClassic, preset.duration, reduceMotion]);
+
+  const stageHidden = reduceMotion ? !isHome : covered && !isHome;
+  const presenceData = isClassic ? { pageKey: location.key, isHome, relatedSource } : { isAppRoute };
+  const initialPage = returningToDetail || location.key === initialLocationKey.current;
 
   return (
     <>
-      <div
-        ref={home}
-        data-launch-background
-        className="home-route-stage"
-        style={{
-          opacity: isHome ? 1 : 0,
-          visibility: isHome || !isAppRoute ? 'visible' : 'hidden',
-          filter: reduceMotion || isHome ? 'none' : isAppRoute ? 'blur(var(--app-background-blur))' : 'blur(5px)',
-          transform: reduceMotion || isHome ? 'none' : isAppRoute ? 'var(--home-launch-transform)' : 'scale(0.975)',
-          pointerEvents: isHome ? 'auto' : 'none',
-          transition: reduceMotion ? 'none' : isAppRoute
-            ? 'var(--home-launch-out)'
-            : 'var(--home-launch-in)',
-        }}
-        aria-hidden={!isHome}
-      >
-        <Home />
-      </div>
-      {!reduceMotion && (
-        <div data-launch-scrim={isAppRoute ? 'on' : 'off'} aria-hidden="true" className="pointer-events-none fixed inset-0 z-[35]" />
+      <HomeStage stageRef={home} preset={preset} isHome={isHome} isAppRoute={isAppRoute} hidden={stageHidden} />
+      {!reduceMotion && (isClassic || preset.scrim > 0) && (
+        isClassic ? (
+          <div data-launch-scrim={isAppRoute ? 'on' : 'off'} aria-hidden="true" className="pointer-events-none fixed inset-0 z-[35]" />
+        ) : (
+          <motion.div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-[35]"
+            initial={false}
+            animate={{ opacity: isAppRoute ? 1 : 0 }}
+            transition={{ duration: preset.duration, ease: preset.ease }}
+            style={{ backgroundColor: `rgb(15 23 42 / ${Math.round(preset.scrim * 100)}%)` }}
+          />
+        )
       )}
 
-      <AnimatePresence mode="sync" initial={false} custom={{ pageKey: location.key, isHome, relatedSource }}>
+      <AnimatePresence mode="sync" initial={false} custom={presenceData}>
         {isAppRoute ? (
-          <AppRouteTransition
-            key={location.pathname}
-            pageKey={location.key}
-            cardApp={location.state?.app}
-            relatedSource={relatedSource}
-            initialPage={returningToDetail || location.key === initialLocationKey.current}
-          >
-            <Routes location={location}>
-              <Route path="/app/:id" element={<AppDetail />} />
-            </Routes>
-          </AppRouteTransition>
+          isClassic ? (
+            <ClassicRouteTransition
+              key={location.pathname}
+              pageKey={location.key}
+              cardApp={location.state?.app}
+              relatedSource={relatedSource}
+              initialPage={initialPage}
+            >
+              <Routes location={location}>
+                <Route path="/app/:id" element={<AppDetail />} />
+              </Routes>
+            </ClassicRouteTransition>
+          ) : (
+            <AppRouteTransition key={location.pathname} pageKey={location.key} initialPage={initialPage}>
+              <Routes location={location}>
+                <Route path="/app/:id" element={<AppDetail />} />
+              </Routes>
+            </AppRouteTransition>
+          )
         ) : isAdmin && (
           <motion.div
             key={location.pathname}
@@ -117,7 +193,7 @@ const AnimatedRoutes = () => {
       {!isHome && !isAppRoute && !isAdmin && (
         <main className="app-shell fixed inset-0 z-40 grid place-content-center gap-3 text-center">
           <h1 className="text-xl font-bold">页面不存在</h1>
-          <a className="text-primary" href="/">返回首页</a>
+          <Link className="text-primary" to="/">返回首页</Link>
         </main>
       )}
     </>

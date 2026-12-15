@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { 
   LayoutGrid, Layers, Image as ImageIcon, MessageSquare, 
   Bell, FileText, Settings, LogOut, BarChart3, 
-  MoreHorizontal, Moon, Sun, Home, ShieldCheck
+  MoreHorizontal, Moon, Sun, Home, ShieldCheck, Inbox
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from '../../../context/ThemeContext';
@@ -22,6 +22,7 @@ const mainItems = [
 ];
 
 const secondaryItems = [
+  { id: 'drafts', label: '草稿', icon: Inbox },
   { id: 'categories', label: '分类', icon: Layers },
   { id: 'banners', label: '轮播', icon: ImageIcon },
   { id: 'comments', label: '评论', icon: MessageSquare },

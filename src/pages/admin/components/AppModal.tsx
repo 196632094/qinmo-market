@@ -1,10 +1,13 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
-import { AppData, Category } from '../../../types';
-import { X, Upload, Plus, Monitor, Smartphone, CheckCircle, Maximize2 } from 'lucide-react';
+import { AppData, ApkInfo, Category, Platform } from '../../../types';
+import { X, Upload, Plus, CheckCircle, Maximize2 } from 'lucide-react';
 import { useAdmin } from '../context/AdminContext';
 import { getApiUrl, getAssetUrl } from '../../../utils/api';
+import { detectPlatformFromName, PACKAGE_ACCEPT, platformLabel } from '../../../utils/platforms';
+import PlatformPicker from '../../../components/PlatformPicker';
+import CategoryPicker from '../../../components/CategoryPicker';
 import { motion, AnimatePresence } from 'framer-motion';
 
 interface AppModalProps {
@@ -12,12 +15,17 @@ interface AppModalProps {
   onClose: () => void;
   initialData: AppData | null;
   submissionId?: number;
+  draftId?: number;
   categories: Category[];
+  onSaved?: () => void;
 }
+
+type UploadedPackage = { file: File; url: string; size: string; platform: Platform; apkInfo: ApkInfo | null };
+type AppPayload = Partial<AppData> & { sourceFile?: string; savedAt?: string };
 
 const API_URL = getApiUrl();
 
-const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submissionId, categories }) => {
+const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submissionId, draftId, categories, onSaved }) => {
   const { getAuthHeader, fetchApps, refreshSubmissions } = useAdmin();
   const [formData, setFormData] = useState<Partial<AppData>>({
     name: '', description: '', category: 'Game', size: '', version: '', developer: '', 
@@ -28,6 +36,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
   const [iconFile, setIconFile] = useState<File | null>(null);
   const [screenshotFiles, setScreenshotFiles] = useState<File[]>([]);
   const [apkFile, setApkFile] = useState<File | null>(null);
+  const [uploadedPackage, setUploadedPackage] = useState<UploadedPackage | null>(null);
   const [downloadSource, setDownloadSource] = useState<'upload' | 'url'>('upload');
   const [previewUrl, setPreviewUrl] = useState('');
   const [externalUrl, setExternalUrl] = useState('');
@@ -61,6 +70,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     setIconFile(null);
     setScreenshotFiles([]);
     setApkFile(null);
+    setUploadedPackage(null);
     setUploadStatus('');
     setIsUploading(false);
     setError('');
@@ -101,53 +111,6 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     e.target.value = '';
   };
 
-  const handleApkUpload = async (file: File) => {
-      setIsUploading(true);
-      setUploadStatus('正在解析 APK...');
-      setError('');
-      
-      try {
-          // Use temporary form data for upload context (might use defaults if name not set yet)
-          const data = new FormData();
-          data.append('file', file);
-          data.append('category', formData.category || 'Game');
-          data.append('appName', formData.name || 'Unnamed');
-
-          const res = await axios.post(`${API_URL}/upload`, data, {
-            ...getAuthHeader(),
-            headers: { ...getAuthHeader().headers, 'Content-Type': 'multipart/form-data' }
-          });
-          
-          const updates: Partial<AppData> = {
-              downloadUrl: res.data.url,
-              size: `${(file.size / 1024 / 1024).toFixed(1)} MB`
-          };
-
-          if (res.data.apkInfo) {
-               updates.version = res.data.apkInfo.versionName || '';
-               
-               // Skip auto-filling name from APK label as it is unreliable (often resource IDs)
-               // if (res.data.apkInfo.label) {
-               //    updates.name = res.data.apkInfo.label;
-               // }
-               
-               if (res.data.apkInfo.iconUrl) {
-                   updates.icon = res.data.apkInfo.iconUrl;
-               }
-           }
-          
-          setFormData(prev => ({ ...prev, ...updates }));
-          setUploadStatus('APK 解析成功');
-      } catch (err) {
-          console.error("APK Upload Error", err);
-          setError('APK 解析失败，请重试');
-      } finally {
-          setIsUploading(false);
-          // Clear success status after delay
-          setTimeout(() => setUploadStatus(''), 2000);
-      }
-  };
-
   const uploadFile = async (file: File) => {
     const data = new FormData();
     data.append('file', file);
@@ -162,87 +125,148 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     return res.data;
   };
 
+  const toUploadedPackage = (file: File, data: { url: string; size?: string; platform?: string; apkInfo?: ApkInfo | null }): UploadedPackage => ({
+    file,
+    url: data.url,
+    size: data.apkInfo?.size || data.size || `${(file.size / 1024 / 1024).toFixed(1)} MB`,
+    platform: (data.platform || detectPlatformFromName(file.name)) as Platform,
+    apkInfo: data.apkInfo || null
+  });
+
+  // 选中安装包后立即上传并解析：图标、版本、大小、包名自动填入，解析不出的部分留给手动补
+  const handleApkUpload = async (file: File) => {
+      setIsUploading(true);
+      setUploadStatus('正在上传并解析安装包...');
+      setError('');
+      
+      try {
+          const data = new FormData();
+          data.append('file', file);
+          data.append('category', formData.category || 'Uncategorized');
+          data.append('appName', formData.name || file.name.replace(/\.[^.]+$/, ''));
+
+          const res = await axios.post(`${API_URL}/upload`, data, {
+            ...getAuthHeader(),
+            headers: { ...getAuthHeader().headers, 'Content-Type': 'multipart/form-data' }
+          });
+          
+          const uploaded = toUploadedPackage(file, res.data);
+          setUploadedPackage(uploaded);
+
+          const info = uploaded.apkInfo;
+          setFormData(prev => {
+              const updates: Partial<AppData> = {
+                  downloadUrl: uploaded.url,
+                  size: uploaded.size,
+                  // 按安装包类型自动标记系统，管理员之后仍可手动改
+                  platform: uploaded.platform
+              };
+              if (info?.versionName) updates.version = info.versionName;
+              if (info?.packageName) updates.packageName = info.packageName;
+              if (info?.iconUrl) updates.icon = info.iconUrl;
+              // 名称只在还没填的时候用解析结果，避免覆盖已经写好的内容
+              if (info?.label && !prev.name?.trim()) updates.name = info.label;
+              return { ...prev, ...updates };
+          });
+
+          setUploadStatus(info && (info.label || info.versionName || info.iconUrl)
+            ? '安装包解析完成'
+            : '安装包已上传，未能解析出信息，请手动填写');
+      } catch (err) {
+          console.error("APK Upload Error", err);
+          setError('安装包上传失败，请重试');
+      } finally {
+          setIsUploading(false);
+          // Clear success status after delay
+          setTimeout(() => setUploadStatus(''), 2500);
+      }
+  };
+
+  // 把还没上传的图标、安装包、截图先传上去，发布和存草稿共用
+  const uploadPendingFiles = async () => {
+    let iconUrl = formData.icon;
+    let downloadUrl = formData.downloadUrl;
+    let size = formData.size;
+    let version = formData.version;
+    const screenshots = [...(formData.screenshots || [])];
+
+    // 1. Upload Icon
+    if (iconFile) {
+      setUploadStatus(`正在上传图标: ${iconFile.name}...`);
+      iconUrl = (await uploadFile(iconFile)).url;
+    }
+
+    // 2. Upload APK or Use External URL
+    let platform = formData.platform;
+    if (downloadSource === 'upload' && apkFile) {
+      // 选中时已经传过的安装包不重复上传
+      let uploaded = uploadedPackage?.file === apkFile ? uploadedPackage : null;
+      if (!uploaded) {
+        setUploadStatus(`正在上传安装包: ${apkFile.name}... (可能需要较长时间)`);
+        uploaded = toUploadedPackage(apkFile, await uploadFile(apkFile));
+        setUploadedPackage(uploaded);
+        platform = uploaded.platform;
+      }
+      downloadUrl = uploaded.url;
+      size = uploaded.size;
+      if (uploaded.apkInfo?.versionName) version = uploaded.apkInfo.versionName;
+      // Auto-fill icon from APK if not manually provided
+      if (uploaded.apkInfo?.iconUrl && !iconFile) iconUrl = uploaded.apkInfo.iconUrl;
+    } else if (downloadSource === 'url') {
+      downloadUrl = externalUrl.trim();
+    }
+
+    // 3. Upload Screenshots
+    for (let i = 0; i < screenshotFiles.length; i++) {
+      const file = screenshotFiles[i];
+      setUploadStatus(`正在上传截图 (${i + 1}/${screenshotFiles.length}): ${file.name}...`);
+      screenshots.push((await uploadFile(file)).url);
+    }
+
+    return { iconUrl, downloadUrl, size, version, platform, screenshots };
+  };
+
+  const buildPayload = (uploaded: Awaited<ReturnType<typeof uploadPendingFiles>>): AppPayload => ({
+    ...formData,
+    icon: uploaded.iconUrl,
+    downloadUrl: uploaded.downloadUrl,
+    size: uploaded.size,
+    version: uploaded.version,
+    platform: uploaded.platform,
+    screenshots: uploaded.screenshots
+  });
+
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
     setIsUploading(true);
     setError('');
 
     try {
-      let iconUrl = formData.icon;
-      let downloadUrl = formData.downloadUrl;
-      let size = formData.size;
-      let version = formData.version;
-      let newScreenshots = [...(formData.screenshots || [])];
-
-      let appName = formData.name;
-
-      // 1. Upload Icon
-      if (iconFile) {
-         setUploadStatus(`正在上传图标: ${iconFile.name}...`);
-         const res = await uploadFile(iconFile);
-         iconUrl = res.url;
-      }
-
-      // 2. Upload APK or Use External URL
-      if (downloadSource === 'upload' && apkFile) {
-         setUploadStatus(`正在上传安装包: ${apkFile.name}... (可能需要较长时间)`);
-         const res = await uploadFile(apkFile);
-         downloadUrl = res.url;
-         
-         // If server parsed APK info, use it
-         if (res.apkInfo) {
-            version = res.apkInfo.versionName || version;
-            size = `${(apkFile.size / 1024 / 1024).toFixed(1)} MB`;
-            
-            // Auto-fill icon from APK if not manually provided
-            if (res.apkInfo.iconUrl && !iconFile) {
-                iconUrl = res.apkInfo.iconUrl;
-            }
-
-            // Skip name auto-fill as requested
-            // if (res.apkInfo.label && (!appName || appName === 'Unnamed')) {
-            //    appName = res.apkInfo.label;
-            //    setFormData(prev => ({ ...prev, name: appName }));
-            // }
-         } else {
-            size = `${(apkFile.size / 1024 / 1024).toFixed(1)} MB`;
-         }
-      } else if (downloadSource === 'url') {
-        downloadUrl = externalUrl.trim();
-      }
-
-      // 3. Upload Screenshots
-      if (screenshotFiles.length > 0) {
-        for (let i = 0; i < screenshotFiles.length; i++) {
-           const file = screenshotFiles[i];
-           setUploadStatus(`正在上传截图 (${i+1}/${screenshotFiles.length}): ${file.name}...`);
-           const res = await uploadFile(file);
-           newScreenshots.push(res.url);
-        }
+      const payload = buildPayload(await uploadPendingFiles());
+      if (draftId !== undefined) {
+        delete payload.id;
+        delete payload.sourceFile;
+        delete payload.savedAt;
       }
 
       setUploadStatus('正在保存应用信息...');
-      
-      const payload = {
-         ...formData,
-         name: appName,
-         icon: iconUrl,
-         downloadUrl,
-         size,
-         version,
-         screenshots: newScreenshots
-      };
 
       if (submissionId !== undefined) {
         await axios.post(`${API_URL}/submissions/${submissionId}/approve`, payload, getAuthHeader());
         refreshSubmissions();
-      } else if (initialData) {
+      } else if (initialData && draftId === undefined) {
         await axios.put(`${API_URL}/apps/${initialData.id}`, payload, getAuthHeader());
       } else {
         await axios.post(`${API_URL}/apps`, payload, getAuthHeader());
       }
-      
+
+      // 草稿发布成功后清掉草稿；删除失败不影响已经发布的应用
+      if (draftId !== undefined) {
+        await axios.delete(`${API_URL}/xun/drafts/${draftId}`, getAuthHeader()).catch(() => undefined);
+      }
+
       await fetchApps();
+      onSaved?.();
       onClose();
     } catch (err) {
       console.error(err);
@@ -252,6 +276,31 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       setUploadStatus('');
     }
   };
+
+  const handleSaveDraft = async () => {
+    setIsUploading(true);
+    setError('');
+
+    try {
+      const payload = buildPayload(await uploadPendingFiles());
+      delete payload.id;
+
+      setUploadStatus('正在保存草稿...');
+      await axios.post(`${API_URL}/xun/drafts`, draftId !== undefined ? { ...payload, id: draftId } : payload, getAuthHeader());
+
+      onSaved?.();
+      onClose();
+    } catch (err) {
+      console.error(err);
+      setError(axios.isAxiosError(err) ? err.response?.data?.message || '保存草稿失败，请重试' : '保存草稿失败，请重试');
+    } finally {
+      setIsUploading(false);
+      setUploadStatus('');
+    }
+  };
+
+  const parsedInfo = uploadedPackage?.apkInfo || null;
+  const canSaveDraft = !initialData || draftId !== undefined;
 
   return createPortal(
     <AnimatePresence>
@@ -272,7 +321,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
             {/* Header */}
             <div className="px-6 py-4 border-b border-gray-100 dark:border-gray-700 flex justify-between items-center">
               <h2 className="text-xl font-bold text-gray-800 dark:text-white">
-                {initialData ? '编辑应用' : '发布新应用'}
+                {draftId !== undefined ? '编辑草稿' : initialData ? '编辑应用' : '发布新应用'}
               </h2>
               <motion.button whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }} onClick={onClose} className="p-2 hover:bg-gray-100 dark:hover:bg-gray-700 rounded-full transition-colors">
                 <X className="w-5 h-5 text-gray-500" />
@@ -292,42 +341,29 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                         required 
                         type="text" 
                         value={formData.name} 
-                        onChange={e => setFormData({...formData, name: e.target.value})}
+                        onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                       />
                     </div>
 
-                    <div className="grid grid-cols-2 gap-4">
-                      <div>
+                    {/* 分类和平台等宽等高，两边看起来一样大 */}
+                    <div className="grid grid-cols-1 items-stretch gap-4 sm:grid-cols-2">
+                      <div className="flex flex-col">
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">分类</label>
-                        <select 
-                          value={formData.category} 
-                          onChange={e => setFormData({...formData, category: e.target.value})}
-                          className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
-                        >
-                          {categories.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
-                        </select>
+                        <CategoryPicker
+                          categories={categories}
+                          value={formData.category || ''}
+                          onChange={name => setFormData(prev => ({ ...prev, category: name }))}
+                          className="min-h-[42px] w-full flex-1 px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
+                        />
                       </div>
-                      <div>
+                      <div className="flex flex-col">
                         <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">平台</label>
-                        <div className="flex bg-gray-50 dark:bg-gray-700 rounded-xl p-1 border border-gray-200 dark:border-gray-600">
-                          <motion.button 
-                            whileTap={{ scale: 0.95 }}
-                            type="button"
-                            onClick={() => setFormData({...formData, platform: 'Android'})}
-                            className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded-lg text-sm font-medium transition-all ${formData.platform === 'Android' ? 'bg-white dark:bg-gray-600 shadow-sm text-green-600 dark:text-green-400' : 'text-gray-500'}`}
-                          >
-                            <Smartphone className="w-4 h-4" /> Android
-                          </motion.button>
-                          <motion.button 
-                            whileTap={{ scale: 0.95 }}
-                            type="button"
-                            onClick={() => setFormData({...formData, platform: 'PC'})}
-                            className={`flex-1 flex items-center justify-center gap-2 py-1.5 rounded-lg text-sm font-medium transition-all ${formData.platform === 'PC' ? 'bg-white dark:bg-gray-600 shadow-sm text-blue-600 dark:text-blue-400' : 'text-gray-500'}`}
-                          >
-                            <Monitor className="w-4 h-4" /> PC
-                          </motion.button>
-                        </div>
+                        <PlatformPicker
+                          value={formData.platform || 'Android'}
+                          onChange={platform => setFormData(prev => ({ ...prev, platform }))}
+                          className="flex-1 auto-rows-fr"
+                        />
                       </div>
                     </div>
 
@@ -338,7 +374,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                             required
                             type="text" 
                             value={formData.version} 
-                            onChange={e => setFormData({...formData, version: e.target.value})}
+                            onChange={e => setFormData(prev => ({ ...prev, version: e.target.value }))}
                             className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                             placeholder="v1.0.0"
                           />
@@ -349,7 +385,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                             required
                             type="text" 
                             value={formData.size} 
-                            onChange={e => setFormData({...formData, size: e.target.value})}
+                            onChange={e => setFormData(prev => ({ ...prev, size: e.target.value }))}
                             className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                             placeholder="50MB"
                           />
@@ -361,7 +397,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                       <input 
                         type="text" 
                         value={formData.developer} 
-                        onChange={e => setFormData({...formData, developer: e.target.value})}
+                        onChange={e => setFormData(prev => ({ ...prev, developer: e.target.value }))}
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                       />
                     </div>
@@ -372,7 +408,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                         required
                         rows={4}
                         value={formData.description} 
-                        onChange={e => setFormData({...formData, description: e.target.value})}
+                        onChange={e => setFormData(prev => ({ ...prev, description: e.target.value }))}
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors resize-none"
                       />
                     </div>
@@ -436,7 +472,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                               onClick={() => setPreviewUrl(getAssetUrl(url))} />
                             <button 
                               type="button"
-                              onClick={() => setFormData({...formData, screenshots: formData.screenshots?.filter((_, i) => i !== idx)})}
+                              onClick={() => setFormData(prev => ({ ...prev, screenshots: prev.screenshots?.filter((_, i) => i !== idx) }))}
                               className="absolute top-1 right-1 bg-red-500 p-1 rounded-full text-white opacity-0 group-hover:opacity-100 transition-opacity"
                             >
                               <X className="w-3 h-3" />
@@ -501,7 +537,23 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                               </>
                             )}
                           </div>
-                          <input ref={apkInputRef} type="file" accept=".apk,.exe,.zip" className="hidden" onChange={e => handleFileChange(e, 'apk')} />
+                          <input ref={apkInputRef} type="file" accept={PACKAGE_ACCEPT} className="hidden" onChange={e => handleFileChange(e, 'apk')} />
+                          {uploadedPackage && (
+                            <div className="mt-2 space-y-1 rounded-xl bg-gray-50 px-3 py-2 text-xs text-gray-600 dark:bg-gray-700/60 dark:text-gray-300">
+                              {parsedInfo && (parsedInfo.label || parsedInfo.versionName || parsedInfo.iconUrl) ? (
+                                <>
+                                  <p>已自动解析：{parsedInfo.label || '未识别名称'} · 版本 {parsedInfo.versionName || '未知'} · {uploadedPackage.size} · {platformLabel(uploadedPackage.platform)}</p>
+                                  {parsedInfo.packageName && <p className="truncate">包名：{parsedInfo.packageName}</p>}
+                                  {!parsedInfo.iconUrl && <p className="text-amber-600 dark:text-amber-400">未能提取图标，请手动上传图标</p>}
+                                </>
+                              ) : (
+                                <p className="text-amber-600 dark:text-amber-400">未能解析出安装包信息，请手动填写并上传图标</p>
+                              )}
+                              {parsedInfo?.existingAppName && (
+                                <p className="text-amber-600 dark:text-amber-400">库中已有「{parsedInfo.existingAppName}」（版本 {parsedInfo.existingVersion || '未知'}）</p>
+                              )}
+                            </div>
+                          )}
                           {formData.downloadUrl && !apkFile && !formData.downloadUrl.startsWith('http') && (
                             <p className="text-xs text-green-600 dark:text-green-400 mt-2">已存在安装包，无需重复上传（除非更新）</p>
                           )}
@@ -527,7 +579,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                         <input 
                           type="checkbox" 
                           checked={formData.isPinned} 
-                          onChange={e => setFormData({...formData, isPinned: e.target.checked})}
+                          onChange={e => setFormData(prev => ({ ...prev, isPinned: e.target.checked }))}
                           className="rounded text-primary focus:ring-primary" 
                         />
                         <span className="text-sm font-medium text-gray-700 dark:text-gray-300">置顶应用</span>
@@ -537,7 +589,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                         <input 
                           type="number" 
                           value={formData.sortOrder} 
-                          onChange={e => setFormData({...formData, sortOrder: parseInt(e.target.value) || 0})}
+                          onChange={e => setFormData(prev => ({ ...prev, sortOrder: parseInt(e.target.value) || 0 }))}
                           className="w-16 px-2 py-1 rounded border border-gray-200 dark:border-gray-600 text-sm"
                         />
                       </div>
@@ -571,6 +623,18 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                 >
                   取消
                 </motion.button>
+                {canSaveDraft && (
+                  <motion.button 
+                    whileHover={{ scale: 1.02 }}
+                    whileTap={{ scale: 0.95 }}
+                    type="button" 
+                    onClick={handleSaveDraft} 
+                    disabled={isUploading}
+                    className="px-5 py-2 rounded-xl border border-primary/30 text-primary font-medium hover:bg-primary/5 transition-colors disabled:opacity-50"
+                  >
+                    存草稿
+                  </motion.button>
+                )}
                 <motion.button 
                   whileHover={{ scale: 1.02 }}
                   whileTap={{ scale: 0.95 }}
@@ -579,7 +643,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                   disabled={isUploading}
                   className="px-6 py-2 rounded-xl bg-primary text-white font-medium hover:bg-primary/90 transition-colors shadow-lg shadow-primary/30 disabled:opacity-50 flex items-center gap-2"
                 >
-                  {isUploading ? `处理中...` : '保存应用'}
+                  {isUploading ? `处理中...` : draftId !== undefined ? '发布应用' : '保存应用'}
                 </motion.button>
               </div>
             </div>

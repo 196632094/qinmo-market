@@ -108,9 +108,25 @@ export const BackgroundProvider: React.FC<{ children: ReactNode }> = ({ children
     }, [detailBackground]);
 
     const refreshBackground = () => setRefreshKey(previous => previous + 1);
-    const handleImageError = () => {
+    const handleImageError = async () => {
         setLoaded(false);
-        if (apiBackgroundUrl !== FALLBACK_BACKGROUND) setApiBackgroundUrl(FALLBACK_BACKGROUND);
+        if (apiBackgroundUrl === FALLBACK_BACKGROUND) return;
+        // 随机图加载失败时先核对服务端：若后台其实已关闭背景，直接撤掉背景层，
+        // 避免缓存里的旧设置让图片闪现一下再被兜底图替换。
+        try {
+            const response = await axios.get(`${getApiUrl()}/settings`);
+            if (!response.data?.enableApiBackground) {
+                setEnableApiBackground(false);
+                setApiBackgroundUrl('');
+                setDetailBackground(null);
+                document.body.style.backgroundColor = '';
+                document.documentElement.style.backgroundColor = '';
+                return;
+            }
+        } catch {
+            // 核对失败就按原逻辑退回兜底图
+        }
+        setApiBackgroundUrl(FALLBACK_BACKGROUND);
     };
 
     return (

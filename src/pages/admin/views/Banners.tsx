@@ -1,16 +1,42 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
+import axios from 'axios';
 import { useAdmin } from '../context/AdminContext';
 import { Banner } from '../../../types';
 import { Plus, Edit, Trash2, Link as LinkIcon, Smartphone } from 'lucide-react';
 import BannerModal from '../components/BannerModal';
-import { getAssetUrl } from '../../../utils/api';
+import { getApiUrl, getAssetUrl } from '../../../utils/api';
 import { motion } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
 
+const API_URL = getApiUrl();
+
 const Banners: React.FC = () => {
-  const { banners, deleteBanner } = useAdmin();
+  const { banners, deleteBanner, siteSettings, fetchSettings, getAuthHeader } = useAdmin();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
+  const [bannersEnabled, setBannersEnabled] = useState(siteSettings.showBanners !== false);
+  const [savingSwitch, setSavingSwitch] = useState(false);
+
+  useEffect(() => {
+    setBannersEnabled(siteSettings.showBanners !== false);
+  }, [siteSettings.showBanners]);
+
+  // 开关先动起来再保存，失败才退回原状态
+  const toggleBanners = async () => {
+    const next = !bannersEnabled;
+    setBannersEnabled(next);
+    setSavingSwitch(true);
+    try {
+      await axios.put(`${API_URL}/settings`, { showBanners: next }, getAuthHeader());
+      fetchSettings();
+    } catch (error) {
+      console.error('Failed to save banner switch:', error);
+      setBannersEnabled(!next);
+      alert('保存失败，请重试');
+    } finally {
+      setSavingSwitch(false);
+    }
+  };
 
   // Pagination
   const [currentPage, setCurrentPage] = useState(1);
@@ -43,8 +69,31 @@ const Banners: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
-        <h2 className="text-lg font-bold text-gray-800 dark:text-white self-center pl-2">轮播图管理</h2>
+      <div className="flex flex-wrap justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
+        <div className="flex flex-wrap items-center gap-4 pl-2">
+          <h2 className="text-lg font-bold text-gray-800 dark:text-white">轮播图管理</h2>
+          {/* 首页轮播图总开关 */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={bannersEnabled}
+            aria-label="首页轮播图开关"
+            disabled={savingSwitch}
+            onClick={toggleBanners}
+            className="flex items-center gap-2.5 rounded-xl px-2 py-1 transition-colors hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-gray-700/60"
+          >
+            <span className={`relative h-7 w-12 rounded-full transition-colors duration-300 ${bannersEnabled ? 'bg-primary' : 'bg-gray-300 dark:bg-gray-600'}`}>
+              <motion.span
+                layout
+                transition={{ type: 'spring', stiffness: 520, damping: 34 }}
+                className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow ${bannersEnabled ? 'right-1' : 'left-1'}`}
+              />
+            </span>
+            <span className="text-sm font-medium text-gray-600 dark:text-gray-300">
+              {bannersEnabled ? '首页显示轮播图' : '首页已隐藏轮播图'}
+            </span>
+          </button>
+        </div>
         <motion.button 
           whileHover={{ scale: 1.02 }}
           whileTap={{ scale: 0.95 }}

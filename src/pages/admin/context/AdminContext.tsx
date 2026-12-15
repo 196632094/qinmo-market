@@ -1,6 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, ReactNode } from 'react';
 import axios from 'axios';
-import { AppData, Category, Banner, Comment, Notice, Submission, SiteSettings } from '../../../types';
+import { AppData, Category, Banner, Comment, Notice, Submission, SiteSettings, type PageAnimationKey } from '../../../types';
 import { getApiUrl } from '../../../utils/api';
 
 const API_URL = getApiUrl();
@@ -22,11 +22,14 @@ interface AdminContextType {
   downloadsList: any[];
   downloadsTotal: number;
   downloadsPage: number;
+  downloadsLoading: boolean;
   setDownloadsPage: (page: number) => void;
   
   visitsList: any[];
   visitsTotal: number;
   visitsPage: number;
+  visitsTotalPages: number;
+  visitsLoading: boolean;
   setVisitsPage: (page: number) => void;
   
   submissionsTotal: number;
@@ -55,7 +58,7 @@ interface AdminContextType {
   
   toggleAppVisibility: (app: AppData) => Promise<void>;
   replyComment: (comment: Comment, content: string) => Promise<void>;
-  saveSettings: (logoUrl: string, title: string, showAdminLink: boolean, enableApiBackground?: boolean, apiBackgroundUrl?: string) => Promise<void>;
+  saveSettings: (logoUrl: string, title: string, showAdminLink: boolean, enableApiBackground?: boolean, apiBackgroundUrl?: string, pageAnimation?: PageAnimationKey) => Promise<void>;
   restoreData: (file: File) => Promise<void>;
   
   getAuthHeader: () => { headers: { Authorization: string } };
@@ -78,10 +81,13 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [downloadsPage, setDownloadsPage] = useState(1);
   const [downloadsTotal, setDownloadsTotal] = useState(0);
   const [downloadsList, setDownloadsList] = useState<any[]>([]);
+  const [downloadsLoading, setDownloadsLoading] = useState(false);
   
   const [visitsPage, setVisitsPage] = useState(1);
   const [visitsTotal, setVisitsTotal] = useState(0);
+  const [visitsTotalPages, setVisitsTotalPages] = useState(0);
   const [visitsList, setVisitsList] = useState<any[]>([]);
+  const [visitsLoading, setVisitsLoading] = useState(false);
   
   const [submissionsPage, setSubmissionsPage] = useState(1);
   const [submissionsTotal, setSubmissionsTotal] = useState(0);
@@ -192,24 +198,29 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const fetchDownloads = (page: number) => {
     if (!token) return;
+    setDownloadsLoading(true);
     axios.get(`${API_URL}/analytics/downloads?page=${page}&limit=30`, getAuthHeader())
       .then(res => {
           setDownloadsList(res.data.data);
           setDownloadsTotal(res.data.total);
           setDownloadsPage(page);
       })
-      .catch(err => console.error("Fetch downloads failed", err));
+      .catch(err => console.error("Fetch downloads failed", err))
+      .finally(() => setDownloadsLoading(false));
   };
 
   const fetchVisits = (page: number) => {
     if (!token) return;
-    axios.get(`${API_URL}/analytics/visits?page=${page}&limit=30`, getAuthHeader())
+    setVisitsLoading(true);
+    axios.get(`${API_URL}/analytics/visits?page=${page}&limit=30&knownIpOnly=true`, getAuthHeader())
       .then(res => {
           setVisitsList(res.data.data);
-          setVisitsTotal(res.data.total);
+          setVisitsTotal(res.data.overallTotal ?? res.data.total);
+          setVisitsTotalPages(res.data.totalPages);
           setVisitsPage(page);
       })
-      .catch(err => console.error("Fetch visits failed", err));
+      .catch(err => console.error("Fetch visits failed", err))
+      .finally(() => setVisitsLoading(false));
   };
 
   // Initial Load: wait for login before requesting protected admin data.
@@ -263,8 +274,15 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     fetchComments();
   };
 
-  const saveSettings = async (logoUrl: string, title: string, showAdminLink: boolean, enableApiBackground?: boolean, apiBackgroundUrl?: string) => {
-    await axios.put(`${API_URL}/settings`, { logo: logoUrl, title, showAdminLink, enableApiBackground, apiBackgroundUrl }, getAuthHeader());
+  const saveSettings = async (logoUrl: string, title: string, showAdminLink: boolean, enableApiBackground?: boolean, apiBackgroundUrl?: string, pageAnimation?: PageAnimationKey) => {
+    await axios.put(`${API_URL}/settings`, {
+      logo: logoUrl,
+      title,
+      showAdminLink,
+      enableApiBackground,
+      apiBackgroundUrl,
+      ...(pageAnimation ? { pageAnimation } : {})
+    }, getAuthHeader());
     fetchSettings();
   };
 
@@ -286,8 +304,8 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     <AdminContext.Provider value={{
       token, login, logout,
       apps, categories, banners, notices, comments, submissions, siteSettings,
-      downloadsList, downloadsTotal, downloadsPage, setDownloadsPage,
-      visitsList, visitsTotal, visitsPage, setVisitsPage,
+      downloadsList, downloadsTotal, downloadsPage, downloadsLoading, setDownloadsPage,
+      visitsList, visitsTotal, visitsPage, visitsTotalPages, visitsLoading, setVisitsPage,
       submissionsTotal, submissionsPage, submissionsSearch, setSubmissionsSearch,
       fetchApps, fetchCategories, fetchBanners, fetchNotices, fetchComments, fetchSubmissions, refreshSubmissions, fetchDownloads, fetchVisits, fetchSettings,
       deleteApp, deleteCategory, deleteBanner, deleteNotice, deleteComment, deleteSubmission,

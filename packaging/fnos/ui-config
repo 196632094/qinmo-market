@@ -1,12 +1,13 @@
 {
   ".url": {
-    "xun-resource-hub.Application": {
+    "com.qinmo.market.Application": {
       "title": "沁沫市场",
       "icon": "images/icon_{0}.png",
       "type": "url",
-      "protocol": "http",
-      "port": "18735",
-      "url": "/",
+      "protocol": "",
+      "gatewayPrefix": "/app/com-qinmo-market",
+      "gatewaySocket": "app.sock",
+      "url": "/app/com-qinmo-market",
       "allUsers": false
     }
   }

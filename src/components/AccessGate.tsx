@@ -2,7 +2,7 @@ import React, { ReactNode, useEffect, useState } from 'react';
 import { motion } from 'framer-motion';
 import { ArrowRight, LockKeyhole, ShieldCheck } from 'lucide-react';
 import axios from 'axios';
-import { getApiUrl } from '../utils/api';
+import { appBasePath, appPath, getApiUrl } from '../utils/api';
 import SetupWizard from './SetupWizard';
 import { AdminRouteContext } from '../context/AdminRouteContext';
 
@@ -34,7 +34,7 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
         }
         const [settings, navigation] = await Promise.all([
           axios.get(`${getApiUrl()}/settings`),
-          axios.get(`${getApiUrl()}/navigation`, { params: { path: window.location.pathname } })
+          axios.get(`${getApiUrl()}/navigation`, { params: { path: window.location.pathname.slice(appBasePath.length) || '/' } })
             .catch(error => {
               if (error.response?.status === 404) return { data: { adminRoute: '/xun' } };
               throw error;
@@ -87,7 +87,7 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
   const completeSetup = (token: string, route: string, siteAccessVersion: string) => {
     localStorage.setItem('admin_token', token);
     try { sessionStorage.setItem(UNLOCK_KEY, siteAccessVersion); } catch { /* The visitor prompt can still be used. */ }
-    window.location.replace(route);
+    window.location.replace(appPath(route));
   };
 
   if (loading) {

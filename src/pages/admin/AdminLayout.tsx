@@ -11,6 +11,7 @@ import { SITE_ICON } from '../../utils/siteBrand';
 // Views
 import Dashboard from './views/Dashboard';
 import Apps from './views/Apps';
+import Drafts from './views/Drafts';
 import Categories from './views/Categories';
 import Banners from './views/Banners';
 import Comments from './views/Comments';
@@ -47,6 +48,7 @@ const AdminLayout: React.FC = () => {
     switch (activeTab) {
       case 'analytics': return <Dashboard />;
       case 'apps': return <Apps />;
+      case 'drafts': return <Drafts />;
       case 'categories': return <Categories />;
       case 'banners': return <Banners />;
       case 'comments': return <Comments />;
@@ -68,6 +70,7 @@ const AdminLayout: React.FC = () => {
            <div className="font-bold text-lg text-gray-800 dark:text-white">
              {activeTab === 'analytics' && '数据概览'}
              {activeTab === 'apps' && '应用管理'}
+             {activeTab === 'drafts' && '草稿箱'}
              {activeTab === 'categories' && '分类管理'}
              {activeTab === 'banners' && '轮播管理'}
              {activeTab === 'comments' && '评论管理'}
@@ -80,7 +83,7 @@ const AdminLayout: React.FC = () => {
         </div>
 
         {/* Content Area */}
-        <div className="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8">
+        <div data-admin-scroll className="flex-1 overflow-y-auto p-4 md:p-8 pb-24 md:pb-8">
           <AnimatePresence mode="popLayout" initial={false}>
             <motion.div
               key={activeTab}

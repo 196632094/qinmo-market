@@ -1,9 +1,9 @@
+export const appBasePath = import.meta.env.BASE_URL.replace(/\/$/, '');
+export const appPath = (route: string) => `${appBasePath}${route}`;
+
 export const getApiUrl = () => {
-    const origin = typeof window !== 'undefined' && window.location && window.location.origin;
-    if (origin) {
-        return `${origin.replace(/\/$/, '')}/api`;
-    }
-    return '/api';
+    const origin = typeof window === 'undefined' ? '' : window.location.origin;
+    return `${origin}${appPath('/api')}`;
 };
 
 // Helper to resolve asset URLs (images, downloads)
@@ -21,9 +21,9 @@ export const getAssetUrl = (url?: string) => {
     const uploadsMatch = normalized.match(/(?:^|\/)uploads\/.*$/);
     if (uploadsMatch) {
         const uploadPath = uploadsMatch[0].startsWith('/') ? uploadsMatch[0] : `/${uploadsMatch[0]}`;
-        return `${origin}${uploadPath}`;
+        return `${origin}${appPath(uploadPath)}`;
     }
 
     const cleanPath = normalized.startsWith('/') ? normalized : `/${normalized}`;
-    return `${origin}${cleanPath}`;
+    return `${origin}${appPath(cleanPath)}`;
 };

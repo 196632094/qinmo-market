@@ -1,5 +1,5 @@
 import React from 'react';
-import { Search, Settings, Moon, Sun, Upload } from 'lucide-react';
+import { Search, Settings, Moon, Sun, Upload, SlidersHorizontal } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { getAssetUrl } from '../utils/api';
 import { SITE_ICON, SITE_NAME } from '../utils/siteBrand';
@@ -10,11 +10,12 @@ import { useAdminRoute } from '../context/AdminRouteContext';
 interface NavbarProps {
   onSearch?: (term: string) => void;
   onUpload?: () => void;
+  onFilter?: () => void;
   searchTerm?: string;
   settings: SiteSettings;
 }
 
-const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, searchTerm = '', settings }) => {
+const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, onFilter, searchTerm = '', settings }) => {
   const navigate = useNavigate();
   const adminRoute = useAdminRoute();
   const { isDark, setIsDark } = useTheme();
@@ -69,10 +70,21 @@ const Navbar: React.FC<NavbarProps> = ({ onSearch, onUpload, searchTerm = '', se
             type="search"
             placeholder="搜索应用、工具或游戏"
             value={searchTerm}
-            className="h-11 w-full rounded-2xl border border-gray-200/80 bg-gray-50 py-2 pl-11 pr-4 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-primary/40 focus:bg-white focus:ring-4 focus:ring-primary/10 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:focus:bg-gray-800"
+            className="h-11 w-full rounded-2xl border border-gray-200/80 bg-gray-50 py-2 pl-11 pr-12 text-sm text-gray-900 outline-none transition-all placeholder:text-gray-400 focus:border-primary/40 focus:bg-white focus:ring-4 focus:ring-primary/10 dark:border-gray-700 dark:bg-gray-800 dark:text-white dark:focus:bg-gray-800"
             onChange={(e) => onSearch(e.target.value)}
           />
           <Search className="pointer-events-none absolute left-4 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+          {onFilter && (
+            <button
+              type="button"
+              onClick={onFilter}
+              aria-label="筛选"
+              title="筛选"
+              className="absolute right-2 top-1/2 flex h-8 w-8 -translate-y-1/2 items-center justify-center rounded-xl text-gray-400 transition-colors hover:bg-primary/10 hover:text-primary"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+            </button>
+          )}
         </div>
       )}
     </>

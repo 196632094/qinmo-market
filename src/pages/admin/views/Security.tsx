@@ -3,7 +3,7 @@ import { Save } from 'lucide-react';
 import { motion } from 'framer-motion';
 import axios from 'axios';
 import AccessSecurityFields, { emptyAccessSecurity, securityInputClass } from '../../../components/AccessSecurityFields';
-import { getApiUrl } from '../../../utils/api';
+import { appPath, getApiUrl } from '../../../utils/api';
 import { useAdmin } from '../context/AdminContext';
 
 interface SavedSecurity {
@@ -52,7 +52,7 @@ export default function Security() {
       }, getAuthHeader());
       try { sessionStorage.setItem('site-access-unlocked', data.siteAccessVersion); } catch { /* The visitor prompt remains available. */ }
       if (data.adminRoute !== saved.adminRoute) {
-        window.location.replace(data.adminRoute);
+        window.location.replace(appPath(data.adminRoute));
         return;
       }
       loadDraft(data);

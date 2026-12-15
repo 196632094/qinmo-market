@@ -1,0 +1,21 @@
+[
+  {
+    "stepTitle": "卸载沁沫市场",
+    "items": [
+      {
+        "type": "radio",
+        "field": "wizard_data_action",
+        "label": "应用数据",
+        "initValue": "keep",
+        "options": [
+          { "label": "保留数据（默认）", "value": "keep" },
+          { "label": "清除数据，重装后重新初始化", "value": "delete" }
+        ]
+      },
+      {
+        "type": "tips",
+        "helpText": "选择清除数据会永久删除沁沫市场的管理员账号、站点设置、应用列表、上传文件和统计记录。"
+      }
+    ]
+  }
+]
