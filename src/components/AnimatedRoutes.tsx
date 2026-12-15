@@ -178,7 +178,7 @@ const AnimatedRoutes = () => {
             className={`fixed inset-0 z-40 overflow-y-auto overscroll-contain ${enableApiBackground ? 'bg-transparent' : 'app-shell'}`}
           >
             <Suspense fallback={
-              <div className="app-shell flex min-h-[100dvh] items-center justify-center" role="status">
+              <div className="app-shell flex min-h-[100svh] items-center justify-center" role="status">
                 <div className="h-8 w-8 animate-spin rounded-full border-2 border-primary/20 border-t-primary" />
                 <span className="sr-only">正在加载管理后台</span>
               </div>

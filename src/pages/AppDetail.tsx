@@ -324,7 +324,7 @@ const AppDetail: React.FC = () => {
 
   if (loading) return <AppDetailSkeleton />;
   if (error || !app) return (
-      <div className="min-h-[100dvh] flex flex-col items-center justify-center dark:text-white dark:bg-gray-900 gap-4">
+      <div className="min-h-[100svh] flex flex-col items-center justify-center dark:text-white dark:bg-gray-900 gap-4">
           <p className="text-lg font-medium">{error || '加载失败'}</p>
           <div className="flex gap-4">
             <motion.button whileHover={{ scale: 1.05 }} whileTap={{ scale: 0.95 }} onClick={fetchApp} className="px-6 py-2 bg-primary text-white rounded-lg hover:bg-primary/90 transition-colors">刷新重试</motion.button>
@@ -336,7 +336,7 @@ const AppDetail: React.FC = () => {
   return (
     <div
       data-app-detail={app.id}
-      className={`relative min-h-[100dvh] pb-20 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
+      className={`relative min-h-[100svh] pb-20 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
     >
       {/* Mobile Header */}
       <div data-detail-reveal="heading" className={`sticky top-0 backdrop-blur-sm z-10 px-4 h-[calc(3.5rem+env(safe-area-inset-top))] pt-[env(safe-area-inset-top)] flex items-center justify-between border-b border-gray-100 dark:border-gray-800 md:hidden ${enableApiBackground ? 'bg-white/80 dark:bg-gray-900/80' : 'bg-white/90 dark:bg-gray-900/90'}`}>

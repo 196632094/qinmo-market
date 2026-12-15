@@ -80,7 +80,7 @@ const SetupWizard: React.FC<SetupWizardProps> = ({ onComplete }) => {
   };
 
   return (
-    <main className="app-shell flex min-h-[100dvh] items-center justify-center px-4 py-8">
+    <main className="app-shell flex min-h-[100svh] items-center justify-center px-4 py-8">
       <motion.section
         className="surface-panel w-full max-w-lg overflow-hidden p-6 sm:p-8"
         initial={{ opacity: 0, y: 20, filter: 'blur(8px)' }}

@@ -7,7 +7,7 @@ import AppModal from '../components/AppModal';
 import { motion, AnimatePresence } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
 import DownloadPasswordForm, { type DownloadPasswordSelection } from '../components/DownloadPasswordForm';
-import ListModeToggle from '../components/ListModeToggle';
+import ListModeToggle from '../../../components/ListModeToggle';
 import { buildCategoryTree, flattenCategoryTree } from '../../../utils/categories';
 import { useInfiniteScroll, useListMode } from '../../../utils/listMode';
 import { normalizePlatform, PLATFORM_FILTERS } from '../../../utils/platforms';

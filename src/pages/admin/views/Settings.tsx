@@ -5,31 +5,34 @@ import axios from 'axios';
 import { getApiUrl, getAssetUrl } from '../../../utils/api';
 import { motion } from 'framer-motion';
 import { useBackground } from '../../../components/BackgroundProvider';
-import PageAnimationModal from '../components/PageAnimationModal';
+import PageAnimationModal, { type AnimationChoice } from '../components/PageAnimationModal';
 import { DEFAULT_PAGE_ANIMATION, isPageAnimationKey, PAGE_ANIMATIONS, setPageAnimation } from '../../../utils/pageAnimations';
 import type { PageAnimationKey } from '../../../types';
 
 const API_URL = getApiUrl();
 
 const Settings: React.FC = () => {
-  const { siteSettings, saveSettings, restoreData, getAuthHeader } = useAdmin();
+  const { siteSettings, saveSettings, restoreData, fetchSettings, getAuthHeader } = useAdmin();
   const { refreshBackground } = useBackground();
   const [logoUrl, setLogoUrl] = useState('');
   const [title, setTitle] = useState('');
   const [showAdminLink, setShowAdminLink] = useState(true);
   const [enableApiBackground, setEnableApiBackground] = useState(false);
   const [apiBackgroundUrl, setApiBackgroundUrl] = useState('');
-  const [pageAnimation, setPageAnimationKey] = useState<PageAnimationKey>(DEFAULT_PAGE_ANIMATION);
-  const [savedAnimation, setSavedAnimation] = useState<PageAnimationKey>(DEFAULT_PAGE_ANIMATION);
+  const [animation, setAnimation] = useState<AnimationChoice>({ desktop: DEFAULT_PAGE_ANIMATION, mobile: DEFAULT_PAGE_ANIMATION });
+  const [savedAnimation, setSavedAnimation] = useState<AnimationChoice>({ desktop: DEFAULT_PAGE_ANIMATION, mobile: DEFAULT_PAGE_ANIMATION });
   const [animationModalOpen, setAnimationModalOpen] = useState(false);
   const [animationSaved, setAnimationSaved] = useState(false);
+  // 首页应用列表的加载方式：开关打开是滚动加载，关闭是分页
+  const [scrollList, setScrollList] = useState(siteSettings.listMode === 'scroll');
+  const [savingListMode, setSavingListMode] = useState(false);
   const [logoFile, setLogoFile] = useState<File | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRestoring, setIsRestoring] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const restoreInputRef = useRef<HTMLInputElement>(null);
 
-  const currentAnimation = PAGE_ANIMATIONS.find(preset => preset.key === pageAnimation) ?? PAGE_ANIMATIONS[0];
+  const animationLabel = (key: PageAnimationKey) => PAGE_ANIMATIONS.find(preset => preset.key === key)?.label ?? key;
 
   useEffect(() => {
     if (siteSettings) {
@@ -38,29 +41,53 @@ const Settings: React.FC = () => {
       setShowAdminLink(siteSettings.showAdminLink !== false); // Default true
       setEnableApiBackground(siteSettings.enableApiBackground || false);
       setApiBackgroundUrl(siteSettings.apiBackgroundUrl || '');
-      const key = isPageAnimationKey(siteSettings.pageAnimation) ? siteSettings.pageAnimation : DEFAULT_PAGE_ANIMATION;
-      setPageAnimationKey(key);
-      setSavedAnimation(key);
+      const desktop = isPageAnimationKey(siteSettings.pageAnimation) ? siteSettings.pageAnimation : DEFAULT_PAGE_ANIMATION;
+      // 手机端没单独设置时跟随电脑端
+      const mobile = isPageAnimationKey(siteSettings.pageAnimationMobile) ? siteSettings.pageAnimationMobile : desktop;
+      setAnimation({ desktop, mobile });
+      setSavedAnimation({ desktop, mobile });
     }
   }, [siteSettings]);
 
+  useEffect(() => {
+    setScrollList(siteSettings.listMode === 'scroll');
+  }, [siteSettings.listMode]);
+
+  // 开关先动起来再保存，失败才退回原状态
+  const toggleListMode = async () => {
+    const next = !scrollList;
+    setScrollList(next);
+    setSavingListMode(true);
+    try {
+      await axios.put(`${API_URL}/settings`, { listMode: next ? 'scroll' : 'page' }, getAuthHeader());
+      fetchSettings();
+    } catch (error) {
+      console.error('Failed to save list mode:', error);
+      setScrollList(!next);
+      alert('保存失败，请重试');
+    } finally {
+      setSavingListMode(false);
+    }
+  };
+
   // 弹窗里点一下就立即预览；确定才写进设置，取消则退回原来的动画
-  const previewAnimation = (key: PageAnimationKey) => {
-    setPageAnimationKey(key);
-    setPageAnimation(key);
+  const previewAnimation = (next: AnimationChoice) => {
+    setAnimation(next);
+    setPageAnimation(next.desktop, next.mobile);
   };
 
   const cancelAnimation = () => {
-    setPageAnimationKey(savedAnimation);
-    setPageAnimation(savedAnimation);
+    setAnimation(savedAnimation);
+    setPageAnimation(savedAnimation.desktop, savedAnimation.mobile);
     setAnimationModalOpen(false);
   };
 
-  const confirmAnimation = async (key: PageAnimationKey) => {
+  const confirmAnimation = async (next: AnimationChoice) => {
     try {
-      await axios.put(`${API_URL}/settings`, { pageAnimation: key }, getAuthHeader());
-      setSavedAnimation(key);
-      setPageAnimation(key);
+      await axios.put(`${API_URL}/settings`, { pageAnimation: next.desktop, pageAnimationMobile: next.mobile }, getAuthHeader());
+      setSavedAnimation(next);
+      setAnimation(next);
+      setPageAnimation(next.desktop, next.mobile);
       setAnimationModalOpen(false);
       setAnimationSaved(true);
       window.setTimeout(() => setAnimationSaved(false), 2500);
@@ -265,11 +292,38 @@ const Settings: React.FC = () => {
           </div>
 
           <div className="pt-4 border-t border-gray-100 dark:border-gray-700 space-y-3">
+            <h3 className="text-lg font-medium text-gray-800 dark:text-white">首页应用列表加载方式</h3>
+            <div className="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-600">
+              <div className="min-w-0">
+                <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{scrollList ? '滚动加载' : '分页'}</p>
+                <p className="mt-0.5 text-xs text-gray-500 dark:text-gray-400">开启后首页列表滑到底部自动加载更多，关闭则显示页码。</p>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={scrollList}
+                aria-label="首页应用列表滚动加载开关"
+                disabled={savingListMode}
+                onClick={toggleListMode}
+                className="shrink-0 rounded-xl px-2 py-1 transition-colors hover:bg-gray-50 disabled:opacity-60 dark:hover:bg-gray-700/60"
+              >
+                <span className={`relative block h-7 w-12 rounded-full transition-colors duration-300 ${scrollList ? 'bg-primary' : 'bg-gray-300 dark:bg-gray-600'}`}>
+                  <motion.span
+                    layout
+                    transition={{ type: 'spring', stiffness: 520, damping: 34 }}
+                    className={`absolute top-1 h-5 w-5 rounded-full bg-white shadow ${scrollList ? 'right-1' : 'left-1'}`}
+                  />
+                </span>
+              </button>
+            </div>
+          </div>
+
+          <div className="pt-4 border-t border-gray-100 dark:border-gray-700 space-y-3">
             <h3 className="text-lg font-medium text-gray-800 dark:text-white">应用打开/关闭动画</h3>
             <div className="flex items-center justify-between gap-4 rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-600">
               <div className="min-w-0">
-                <p className="text-sm font-medium text-gray-800 dark:text-gray-200">{currentAnimation.label}</p>
-                <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">{currentAnimation.description}</p>
+                <p className="text-sm font-medium text-gray-800 dark:text-gray-200">电脑端：{animationLabel(animation.desktop)}</p>
+                <p className="mt-0.5 truncate text-xs text-gray-500 dark:text-gray-400">手机端：{animationLabel(animation.mobile)}</p>
               </div>
               <motion.button
                 type="button"
@@ -342,7 +396,7 @@ const Settings: React.FC = () => {
 
       <PageAnimationModal
         isOpen={animationModalOpen}
-        value={pageAnimation}
+        value={animation}
         onPreview={previewAnimation}
         onCancel={cancelAnimation}
         onConfirm={confirmAnimation}

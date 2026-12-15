@@ -304,6 +304,8 @@ const PLATFORM_BY_EXTENSION = {
 const PLATFORMS = ['Android', 'iOS', 'Windows', 'macOS', 'Linux', 'PC'];
 // 应用打开/关闭的动画预设，与前端 src/utils/pageAnimations.ts 保持一致
 const PAGE_ANIMATIONS = ['classic', 'ios', 'sheet', 'fade', 'zoom', 'blur'];
+// 首页应用列表的加载方式，与前端 src/utils/listMode.ts 保持一致
+const LIST_MODES = ['page', 'scroll'];
 
 const detectPlatform = (fileName) => {
     const lower = String(fileName || '').toLowerCase();
@@ -2124,6 +2126,18 @@ app.put('/api/settings', checkAuth, (req, res) => {
     }
     // 轮播图总开关：关闭后首页不显示轮播图
     if (typeof req.body.showBanners === 'boolean') updates.showBanners = req.body.showBanners;
+    // 手机端可以单独选一套动画；不填就跟随电脑端
+    if (Object.hasOwn(req.body, 'pageAnimationMobile')) {
+        const value = req.body.pageAnimationMobile;
+        if (!PAGE_ANIMATIONS.includes(value)) return res.status(400).json({ message: '手机端动画效果无效' });
+        updates.pageAnimationMobile = value;
+    }
+    // 首页应用列表的加载方式：分页或滚动加载，由后台开关决定
+    if (Object.hasOwn(req.body, 'listMode')) {
+        const value = req.body.listMode;
+        if (!LIST_MODES.includes(value)) return res.status(400).json({ message: '列表加载方式无效' });
+        updates.listMode = value;
+    }
     db.settings = { ...db.settings, ...updates };
     saveData();
     res.json(publicSiteSettings());

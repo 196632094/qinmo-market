@@ -65,7 +65,7 @@ const AdminLogin: React.FC = () => {
         initial={{ opacity: 0, y: 12, filter: 'blur(2px)' }}
         animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
         transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-        className={`min-h-[100dvh] flex flex-col items-center justify-center px-4 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
+        className={`min-h-[100svh] flex flex-col items-center justify-center px-4 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
       >
         <div className="bg-white dark:bg-gray-800 p-8 rounded-2xl shadow-soft w-full max-w-md text-center border border-gray-100 dark:border-gray-700">
           <div className="w-16 h-16 bg-red-500/10 rounded-full flex items-center justify-center mx-auto mb-4">
@@ -147,7 +147,7 @@ const AdminLogin: React.FC = () => {
       initial={{ opacity: 0, y: 12, filter: 'blur(2px)' }}
       animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }}
       transition={{ type: 'spring', stiffness: 320, damping: 24 }}
-      className={`min-h-[100dvh] flex flex-col items-center justify-center px-4 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
+      className={`min-h-[100svh] flex flex-col items-center justify-center px-4 transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}
     >
       <div className="bg-white dark:bg-gray-800 p-8 rounded-2xl shadow-soft w-full max-w-md text-center border border-gray-100 dark:border-gray-700">
         <div className="w-16 h-16 bg-primary/10 rounded-full flex items-center justify-center mx-auto mb-4">

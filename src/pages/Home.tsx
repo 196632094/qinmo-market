@@ -12,6 +12,7 @@ import { AppCardSkeleton } from '../components/Skeleton';
 import { PageTransition } from '../components/PageTransition';
 import SubmissionModal from '../components/SubmissionModal';
 import FilterModal from '../components/FilterModal';
+import { useInfiniteScroll, type ListMode } from '../utils/listMode';
 import { useBackground } from '../components/BackgroundProvider';
 import { useTheme } from '../context/ThemeContext';
 import { useAdminRoute } from '../context/AdminRouteContext';
@@ -223,6 +224,17 @@ const Home: React.FC = () => {
   const [showSubmission, setShowSubmission] = useState(false);
   // Filter dialog
   const [showFilter, setShowFilter] = useState(false);
+  // 应用列表的加载方式由后台系统设置的开关决定：分页或滚动加载
+  const listMode: ListMode = siteSettings.listMode === 'scroll' ? 'scroll' : 'page';
+  // 桌面端列表在 #main-content 里滚动，手机端是整页滚动
+  const [scrollRoot, setScrollRoot] = useState<string | undefined>(() =>
+    window.matchMedia('(min-width: 768px)').matches ? '#main-content' : undefined);
+  useEffect(() => {
+    const query = window.matchMedia('(min-width: 768px)');
+    const onChange = (event: MediaQueryListEvent) => setScrollRoot(event.matches ? '#main-content' : undefined);
+    query.addEventListener('change', onChange);
+    return () => query.removeEventListener('change', onChange);
+  }, []);
 
   const { enableApiBackground } = useBackground();
 
@@ -248,6 +260,11 @@ const Home: React.FC = () => {
   // Pagination State
   const [currentPage, setCurrentPage] = useState(globalCurrentPage);
   const ITEMS_PER_PAGE = 10;
+
+  const { visible, sentinel, hasMore } = useInfiniteScroll(apps.length, listMode === 'scroll', cacheKey, ITEMS_PER_PAGE, scrollRoot);
+  const displayedApps = listMode === 'scroll'
+    ? apps.slice(0, visible)
+    : apps.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE);
 
   const API_URL = getApiUrl();
 
@@ -420,7 +437,7 @@ const Home: React.FC = () => {
   }, [showAbout]);
 
   return (
-    <PageTransition className={`min-h-[100dvh] transition-colors duration-300 pb-10 md:pb-0 flex flex-col md:flex-row ${enableApiBackground ? '' : 'app-shell'}`}>
+    <PageTransition className={`min-h-[100svh] transition-colors duration-300 pb-10 md:pb-0 flex flex-col md:flex-row ${enableApiBackground ? '' : 'app-shell'}`}>
       {/* contents：不生成盒子，避免 sticky 导航栏被父容器高度限制而无法吸顶 */}
       <div className="contents md:hidden">
          <Navbar onSearch={setSearchTerm} onUpload={() => setShowSubmission(true)} onFilter={() => setShowFilter(true)} searchTerm={searchTerm} settings={siteSettings} />
@@ -699,7 +716,7 @@ const Home: React.FC = () => {
 
       {/* App Grid */}
       <div className="mt-4 px-5 md:mt-8 md:px-10">
-          <div className="mb-5 flex items-center justify-between">
+          <div className="mb-5 flex items-center justify-between gap-3">
               <h2 className="text-xl md:text-2xl font-bold text-gray-800 dark:text-white flex items-center gap-2 min-w-0">
                   <span className="w-2 h-8 shrink-0 bg-primary rounded-full"></span>
                   {activeCategory === '全部' ? '热门应用' : (
@@ -719,7 +736,7 @@ const Home: React.FC = () => {
                     </span>
                   )}
               </h2>
-              {!loadingApps && !appsError && <span className="text-sm text-gray-500 dark:text-gray-400">共 {apps.length} 个应用</span>}
+              {!loadingApps && !appsError && <span className="hidden shrink-0 text-sm text-gray-500 dark:text-gray-400 sm:inline">共 {apps.length} 个应用</span>}
           </div>
           
           <motion.div
@@ -739,7 +756,7 @@ const Home: React.FC = () => {
                   </motion.div>
                 ))
               ) : apps.length > 0 ? (
-                apps.slice((currentPage - 1) * ITEMS_PER_PAGE, currentPage * ITEMS_PER_PAGE).map((app, index) => {
+                displayedApps.map((app, index) => {
                   if (!app) return null;
                   return (
                     <motion.div
@@ -774,10 +791,22 @@ const Home: React.FC = () => {
               ) : null}
             </AnimatePresence>
           </motion.div>
+
+          {/* 滚动加载的触底提示 */}
+          {listMode === 'scroll' && apps.length > 0 && (
+            <div ref={sentinel} className="py-8 text-center text-xs text-gray-400">
+              {hasMore ? (
+                <span className="inline-flex items-center gap-2">
+                  <span className="h-4 w-4 animate-spin rounded-full border-2 border-primary/20 border-t-primary" />
+                  正在加载更多（已显示 {displayedApps.length} / {apps.length}）
+                </span>
+              ) : `已显示全部 ${apps.length} 个应用`}
+            </div>
+          )}
       </div>
 
       {/* Pagination Controls */}
-      {apps.length > ITEMS_PER_PAGE && (
+      {listMode === 'page' && apps.length > ITEMS_PER_PAGE && (
           <div className="flex justify-center items-center gap-4 mt-12 mb-12 px-4 flex-wrap">
               <button 
                   onClick={() => {

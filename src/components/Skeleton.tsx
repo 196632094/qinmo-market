@@ -43,7 +43,7 @@ export const AppCardSkeleton: React.FC = () => (
 );
 
 export const AppDetailSkeleton: React.FC = () => (
-  <div className="app-shell min-h-[100dvh] pb-20" role="status" aria-label="正在加载应用详情">
+  <div className="app-shell min-h-[100svh] pb-20" role="status" aria-label="正在加载应用详情">
     <div className="mx-auto max-w-5xl px-4 py-5 md:px-6 md:py-8">
       <Skeleton width={92} height={20} className="mb-7" />
       <div className="md:flex md:items-start md:gap-10">

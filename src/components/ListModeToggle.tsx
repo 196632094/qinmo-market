@@ -1,5 +1,5 @@
 import React from 'react';
-import type { ListMode } from '../../../utils/listMode';
+import type { ListMode } from '../utils/listMode';
 
 interface ListModeToggleProps {
   mode: ListMode;

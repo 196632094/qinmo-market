@@ -114,35 +114,54 @@ export const DEFAULT_PAGE_ANIMATION: PageAnimationKey = 'classic';
 export const isPageAnimationKey = (value: unknown): value is PageAnimationKey =>
   typeof value === 'string' && PAGE_ANIMATION_KEYS.includes(value as PageAnimationKey);
 
-let cachedKey: PageAnimationKey | null = null;
-let loading: Promise<void> | null = null;
-const listeners = new Set<(key: PageAnimationKey) => void>();
+export interface PageAnimationSettings {
+  desktop: PageAnimationKey;
+  mobile: PageAnimationKey;
+}
 
-const apply = (value: unknown) => {
-  cachedKey = isPageAnimationKey(value) ? value : DEFAULT_PAGE_ANIMATION;
-  listeners.forEach(listener => listener(cachedKey as PageAnimationKey));
+// 电脑端和手机端可以各选一套；手机端没单独设置时跟随电脑端，保持一致
+let cached: PageAnimationSettings | null = null;
+let loading: Promise<void> | null = null;
+const listeners = new Set<(settings: PageAnimationSettings) => void>();
+
+const apply = (data: { pageAnimation?: unknown; pageAnimationMobile?: unknown } | undefined) => {
+  const desktop = isPageAnimationKey(data?.pageAnimation) ? data.pageAnimation : DEFAULT_PAGE_ANIMATION;
+  const mobile = isPageAnimationKey(data?.pageAnimationMobile) ? data.pageAnimationMobile : desktop;
+  cached = { desktop, mobile };
+  listeners.forEach(listener => listener(cached as PageAnimationSettings));
 };
 
 const load = () => {
   if (!loading) {
     loading = axios.get(`${getApiUrl()}/settings`)
-      .then(response => apply(response.data?.pageAnimation))
+      .then(response => apply(response.data))
       .catch(() => apply(undefined));
   }
   return loading;
 };
 
 // 后台保存后立即生效，不用等重新拉取设置
-export const setPageAnimation = (key: PageAnimationKey) => apply(key);
+export const setPageAnimation = (desktop: PageAnimationKey, mobile: PageAnimationKey) =>
+  apply({ pageAnimation: desktop, pageAnimationMobile: mobile });
+
+const MOBILE_QUERY = '(max-width: 767px)';
 
 export const usePageAnimation = (): PageAnimationPreset => {
-  const [key, setKey] = useState<PageAnimationKey>(cachedKey ?? DEFAULT_PAGE_ANIMATION);
+  const [settings, setSettings] = useState<PageAnimationSettings>(cached ?? { desktop: DEFAULT_PAGE_ANIMATION, mobile: DEFAULT_PAGE_ANIMATION });
+  const [isMobile, setIsMobile] = useState(() => typeof window !== 'undefined' && window.matchMedia(MOBILE_QUERY).matches);
 
   useEffect(() => {
-    listeners.add(setKey);
-    if (cachedKey === null) void load();
-    return () => { listeners.delete(setKey); };
+    listeners.add(setSettings);
+    if (cached === null) void load();
+    const query = window.matchMedia(MOBILE_QUERY);
+    const onChange = (event: MediaQueryListEvent) => setIsMobile(event.matches);
+    query.addEventListener('change', onChange);
+    return () => {
+      listeners.delete(setSettings);
+      query.removeEventListener('change', onChange);
+    };
   }, []);
 
+  const key = isMobile ? settings.mobile : settings.desktop;
   return PAGE_ANIMATIONS.find(preset => preset.key === key) ?? PAGE_ANIMATIONS[0];
 };

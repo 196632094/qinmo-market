@@ -92,7 +92,7 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   if (loading) {
     return (
-      <main className="app-shell flex min-h-[100dvh] items-center justify-center" role="status">
+      <main className="app-shell flex min-h-[100svh] items-center justify-center" role="status">
         <div className="flex flex-col items-center gap-4"><div className="h-9 w-9 animate-spin rounded-full border-2 border-primary/20 border-t-primary" /><span className="text-sm text-gray-500">正在检查站点状态</span></div>
       </main>
     );
@@ -102,7 +102,7 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   if (error && !passwordRequired) {
     return (
-      <main className="app-shell flex min-h-[100dvh] items-center justify-center px-4">
+      <main className="app-shell flex min-h-[100svh] items-center justify-center px-4">
         <div className="surface-panel w-full max-w-sm p-7 text-center"><ShieldCheck className="mx-auto h-8 w-8 text-primary" /><h1 className="mt-4 text-lg font-bold text-gray-900 dark:text-white">暂时无法打开站点</h1><p className="mt-2 text-sm text-gray-500">{error}</p><button type="button" className="primary-button mt-5 w-full py-3" onClick={() => setRetryKey(value => value + 1)}>重新连接</button></div>
       </main>
     );
@@ -110,7 +110,7 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
 
   if (passwordRequired && !ready) {
     return (
-      <main className="app-shell flex min-h-[100dvh] items-center justify-center px-4 py-8">
+      <main className="app-shell flex min-h-[100svh] items-center justify-center px-4 py-8">
         <motion.section className="surface-panel w-full max-w-sm p-7 sm:p-8" initial={{ opacity: 0, y: 18, filter: 'blur(7px)' }} animate={{ opacity: 1, y: 0, filter: 'blur(0px)' }} transition={{ type: 'spring', stiffness: 310, damping: 26 }} aria-labelledby="site-access-title">
           <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><LockKeyhole className="h-7 w-7" /></div>
           <h1 id="site-access-title" className="mt-5 text-center text-2xl font-bold tracking-tight text-gray-900 dark:text-white">请输入访问密码</h1>

@@ -1,3 +1,5 @@
+import type { ListMode } from './utils/listMode';
+
 // 应用打开/关闭的动画预设；具体参数在 src/utils/pageAnimations.ts
 export type PageAnimationKey = 'classic' | 'ios' | 'sheet' | 'fade' | 'zoom' | 'blur';
 
@@ -146,6 +148,9 @@ export interface SiteSettings {
   enableApiBackground?: boolean;
   apiBackgroundUrl?: string;
   showBanners?: boolean;
+  // 首页应用列表的加载方式，后台系统设置里切换
+  listMode?: ListMode;
   pageAnimation?: PageAnimationKey;
+  pageAnimationMobile?: PageAnimationKey;
   security?: SecuritySettings;
 }

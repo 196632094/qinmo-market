@@ -61,7 +61,7 @@ const AdminLayout: React.FC = () => {
   };
 
   return (
-    <div className={`min-h-[100dvh] flex transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}>
+    <div className={`min-h-[100svh] flex transition-colors duration-300 ${enableApiBackground ? '' : 'app-shell'}`}>
       <Sidebar activeTab={activeTab} setActiveTab={setActiveTab} onLogout={logout} />
       
       <main className="flex-1 flex flex-col min-w-0 h-[100dvh] overflow-hidden">

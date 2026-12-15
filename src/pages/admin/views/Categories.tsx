@@ -3,7 +3,7 @@ import { useAdmin } from '../context/AdminContext';
 import { Category } from '../../../types';
 import { Plus, Edit, Trash2, Search, ChevronDown } from 'lucide-react';
 import CategoryModal from '../components/CategoryModal';
-import ListModeToggle from '../components/ListModeToggle';
+import ListModeToggle from '../../../components/ListModeToggle';
 import { motion } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
 import { buildCategoryTree, flattenCategoryTree, type CategoryNode } from '../../../utils/categories';

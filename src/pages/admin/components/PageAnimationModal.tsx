@@ -1,19 +1,28 @@
 import React, { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { motion, AnimatePresence } from 'framer-motion';
-import { Check, X } from 'lucide-react';
+import { Check, Monitor, Smartphone, X } from 'lucide-react';
 import type { PageAnimationKey } from '../../../types';
 import { PAGE_ANIMATIONS, type PageAnimationPreset } from '../../../utils/pageAnimations';
 
+export interface AnimationChoice {
+  desktop: PageAnimationKey;
+  mobile: PageAnimationKey;
+}
+
 interface PageAnimationModalProps {
   isOpen: boolean;
-  value: PageAnimationKey;
-  onPreview: (key: PageAnimationKey) => void;
+  value: AnimationChoice;
+  onPreview: (next: AnimationChoice) => void;
   onCancel: () => void;
-  onConfirm: (key: PageAnimationKey) => void;
+  onConfirm: (next: AnimationChoice) => void;
 }
 
 const REST = { x: '0%', y: '0%', opacity: 1, scale: 1, filter: 'blur(0px)' };
+const DEVICES = [
+  { key: 'desktop' as const, label: '电脑端', icon: Monitor },
+  { key: 'mobile' as const, label: '手机端', icon: Smartphone },
+];
 
 // 缩略预览：新页面按预设滑入、停留、再退出，循环播放
 const AnimationPreview: React.FC<{ preset: PageAnimationPreset }> = ({ preset }) => {
@@ -55,8 +64,11 @@ const AnimationPreview: React.FC<{ preset: PageAnimationPreset }> = ({ preset })
   );
 };
 
-const PageAnimationModal: React.FC<PageAnimationModalProps> = ({ isOpen, value, onPreview, onCancel, onConfirm }) => (
-  createPortal(
+const PageAnimationModal: React.FC<PageAnimationModalProps> = ({ isOpen, value, onPreview, onCancel, onConfirm }) => {
+  const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
+  const current = value[device];
+
+  return createPortal(
     <AnimatePresence>
       {isOpen && (
         <motion.div
@@ -77,21 +89,45 @@ const PageAnimationModal: React.FC<PageAnimationModalProps> = ({ isOpen, value, 
             <div className="flex shrink-0 items-center justify-between border-b border-gray-100 px-6 py-4 dark:border-gray-700">
               <div>
                 <h2 className="text-xl font-bold text-gray-800 dark:text-white">选择动画</h2>
-                <p className="mt-0.5 text-xs text-gray-500">点一下就立即预览，全站访客看到的就是你选的这一个。</p>
+                <p className="mt-0.5 text-xs text-gray-500">电脑端和手机端可以各选一套；点一下立即预览，确定才保存。</p>
               </div>
               <motion.button whileHover={{ scale: 1.1 }} whileTap={{ scale: 0.9 }} onClick={onCancel} className="rounded-full p-2 transition-colors hover:bg-gray-100 dark:hover:bg-gray-700" aria-label="关闭">
                 <X className="h-5 w-5 text-gray-500" />
               </motion.button>
             </div>
 
+            {/* 设备切换 */}
+            <div className="shrink-0 px-6 pt-4">
+              <div className="flex rounded-xl bg-gray-100 p-1 dark:bg-gray-700" role="tablist" aria-label="选择设备">
+                {DEVICES.map(item => {
+                  const Icon = item.icon;
+                  const selected = device === item.key;
+                  return (
+                    <button
+                      key={item.key}
+                      type="button"
+                      role="tab"
+                      aria-selected={selected}
+                      onClick={() => setDevice(item.key)}
+                      className={`relative flex flex-1 items-center justify-center gap-2 rounded-lg py-2 text-sm font-medium transition-colors ${selected ? 'text-primary' : 'text-gray-500 hover:text-gray-700 dark:text-gray-400'}`}
+                    >
+                      {selected && <motion.span layoutId="animation-device" className="absolute inset-0 rounded-lg bg-white shadow-sm dark:bg-gray-600" transition={{ type: 'spring', stiffness: 420, damping: 32 }} />}
+                      <Icon className="relative h-4 w-4" />
+                      <span className="relative">{item.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
             <div className="flex-1 space-y-2 overflow-y-auto p-6">
               {PAGE_ANIMATIONS.map(preset => {
-                const selected = value === preset.key;
+                const selected = current === preset.key;
                 return (
                   <button
                     key={preset.key}
                     type="button"
-                    onClick={() => onPreview(preset.key)}
+                    onClick={() => onPreview({ ...value, [device]: preset.key })}
                     aria-pressed={selected}
                     className={`flex w-full items-center gap-4 rounded-2xl border p-3 text-left transition-colors ${selected ? 'border-primary bg-primary/5' : 'border-gray-200 hover:border-primary/30 dark:border-gray-600'}`}
                   >
@@ -133,7 +169,7 @@ const PageAnimationModal: React.FC<PageAnimationModalProps> = ({ isOpen, value, 
       )}
     </AnimatePresence>,
     document.body
-  )
-);
+  );
+};
 
 export default PageAnimationModal;

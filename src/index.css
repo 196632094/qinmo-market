@@ -81,7 +81,7 @@ html.dark {
 
 body {
   min-width: 320px;
-  min-height: 100dvh;
+  min-height: 100svh;
   margin: 0;
   /* clip 不会把 body 变成滚动容器，hidden 会导致 position: sticky 失效 */
   overflow-x: clip;
