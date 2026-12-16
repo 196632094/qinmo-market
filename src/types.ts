@@ -24,7 +24,7 @@ export interface Version {
   date: string;
 }
 
-export type Platform = 'Android' | 'iOS' | 'Windows' | 'macOS' | 'Linux' | 'PC';
+export type Platform = 'Android' | 'iOS' | 'Windows' | 'macOS' | 'Linux' | 'PC' | 'fnOS';
 
 export interface AppData {
   id: number;

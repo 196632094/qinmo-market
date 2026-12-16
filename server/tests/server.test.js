@@ -4,6 +4,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const net = require('node:net');
+const http = require('node:http');
 const { spawn } = require('node:child_process');
 const { once } = require('node:events');
 
@@ -18,6 +19,33 @@ function getFreePort() {
             const { port } = socket.address();
             socket.close(() => resolve(port));
         });
+    });
+}
+
+function rawHttpStatus(port, headers, requestPath = '/api/apps') {
+    return new Promise((resolve, reject) => {
+        const req = http.request({ host: '127.0.0.1', port, path: requestPath, method: 'GET', headers }, res => {
+            res.resume();
+            res.on('end', () => resolve(res.statusCode));
+        });
+        req.on('error', reject);
+        req.end();
+    });
+}
+
+function rawTcpStatus(port, payload) {
+    return new Promise((resolve, reject) => {
+        const socket = net.connect({ host: '127.0.0.1', port }, () => socket.write(payload));
+        let buffer = '';
+        socket.on('data', chunk => {
+            buffer += chunk.toString('utf8');
+            const lineEnd = buffer.indexOf('\r\n');
+            if (lineEnd >= 0) {
+                socket.destroy();
+                resolve(Number(buffer.slice(0, lineEnd).split(' ')[1]));
+            }
+        });
+        socket.on('error', reject);
     });
 }
 
@@ -133,7 +161,10 @@ test('production server regression suite', async (t) => {
     let authHeader;
     await t.test('first run requires web setup before administrator login', async () => {
         const status = await fetch(`${baseUrl}/api/setup/status`);
-        assert.deepEqual(await status.json(), { required: true });
+        const statusBody = await status.json();
+        assert.equal(statusBody.required, true);
+        assert.equal(typeof statusBody.instanceId, 'string');
+        assert.ok(statusBody.instanceId.length > 0);
         const login = await fetch(`${baseUrl}/api/login`, {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
@@ -199,6 +230,57 @@ test('production server regression suite', async (t) => {
         assert.equal(backup.settings && typeof backup.settings === 'object', true);
     });
 
+    await t.test('external access whitelist is not bypassed by local-looking Host or proxy headers', async () => {
+        const externalPort = await getFreePort();
+        const configHeaders = { ...authHeader, 'Content-Type': 'application/json' };
+        const enableResponse = await fetch(`${baseUrl}/api/xun/external-access`, {
+            method: 'PUT', headers: configHeaders,
+            body: JSON.stringify({
+                enabled: true, port: externalPort, bindHost: '127.0.0.1',
+                allowedHosts: ['allowed.example.test'], confirmRisk: true
+            })
+        });
+        assert.equal(enableResponse.status, 200, output);
+        try {
+            assert.equal(await rawHttpStatus(port, { Host: 'evil.example.test' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', 'X-Forwarded-For': '203.0.113.9' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', 'X-Forwarded-For': '203.0.113.9, 192.168.1.5' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', 'X-Forwarded-For': '192.168.1.5', 'X-Real-IP': '203.0.113.9' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', Forwarded: 'for=203.0.113.9;proto=https' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: '192.168.1.5', 'X-Forwarded-For': '203.0.113.9' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: '100.64.1.2' }), 403);
+            assert.equal(await rawHttpStatus(port, { Host: 'allowed.example.test', 'X-Forwarded-For': '203.0.113.9' }), 200);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost' }), 200);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', 'X-Forwarded-Host': 'allowed.example.test', 'X-Forwarded-For': '203.0.113.9' }), 200);
+            assert.equal(await rawHttpStatus(port, { Host: 'localhost', 'X-Forwarded-Host': 'evil.example.test', 'X-Forwarded-For': '203.0.113.9' }), 403);
+            assert.equal(await rawTcpStatus(port, 'GET /api/apps HTTP/1.0\r\n\r\n'), 403);
+            // 独立外网入口上，本机回环连接按穿透客户端 / 本地反代处理
+            assert.equal(await rawHttpStatus(externalPort, { Host: `127.0.0.1:${externalPort}` }), 403);
+            assert.equal(await rawHttpStatus(externalPort, { Host: 'allowed.example.test' }), 200);
+            assert.equal(await rawHttpStatus(externalPort, { Host: 'evil.example.test' }), 403);
+        } finally {
+            await fetch(`${baseUrl}/api/xun/external-access`, {
+                method: 'PUT', headers: configHeaders,
+                body: JSON.stringify({ enabled: false, port: externalPort, bindHost: '127.0.0.1', allowedHosts: ['allowed.example.test'] })
+            });
+        }
+    });
+
+    await t.test('home banners default to off and follow the saved admin preference', async () => {
+        const readSettings = async () => (await fetch(`${baseUrl}/api/settings`)).json();
+        assert.equal((await readSettings()).showBanners, false);
+        for (const showBanners of [true, false]) {
+            const response = await fetch(`${baseUrl}/api/settings`, {
+                method: 'PUT',
+                headers: { ...authHeader, 'Content-Type': 'application/json' },
+                body: JSON.stringify({ showBanners })
+            });
+            assert.equal(response.status, 200);
+            assert.equal((await response.json()).showBanners, showBanners);
+            assert.equal((await readSettings()).showBanners, showBanners);
+        }
+    });
+
     await t.test('upload paths are stable and files are served from /uploads', async () => {
         const form = new FormData();
         form.append('category', '测试分类');
@@ -252,7 +334,7 @@ test('production server regression suite', async (t) => {
             method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ password: 'site-test-password' })
         });
         assert.equal(authorized.status, 200);
-        const cookieHeader = authorized.headers.get('set-cookie');
+        const cookieHeader = authorized.headers.getSetCookie().find(value => value.startsWith('xun-site-session='));
         assert.match(cookieHeader, /HttpOnly/);
         const cookie = cookieHeader.split(';')[0];
         assert.equal((await fetch(`${baseUrl}/api/apps`)).status, 401);
@@ -302,7 +384,7 @@ test('production server regression suite', async (t) => {
         assert.match(legacyHome, /<title>沁沫市场<\/title>/);
         assert.equal(await changeTitle('自定义资源库'), '自定义资源库');
         const customHome = await (await fetch(baseUrl)).text();
-        assert.match(customHome, /<title>沁沫市场 - 自定义资源库<\/title>/);
+        assert.match(customHome, /<title>自定义资源库<\/title>/);
         await changeTitle('');
     });
 
@@ -310,6 +392,9 @@ test('production server regression suite', async (t) => {
         const form = new FormData();
         form.append('name', '待审核应用');
         form.append('category', '工具');
+        const missingPackage = await fetch(`${baseUrl}/api/submissions`, { method: 'POST', body: form });
+        assert.equal(missingPackage.status, 400);
+        form.append('apk', new Blob([Buffer.from('213c617263683e0a', 'hex')]), 'sample.deb');
         const submitted = await fetch(`${baseUrl}/api/submissions`, { method: 'POST', body: form });
         assert.equal(submitted.status, 201);
         const { id: submissionId } = await submitted.json();
@@ -427,3 +512,93 @@ test('production server regression suite', async (t) => {
         assert.equal(JSON.stringify(publicSettings).includes('appPasswordHashes'), false);
     });
 });
+
+test('fresh install seeds a deletable default application category', async (t) => {
+    const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'xun-default-category-'));
+    const children = [];
+    const startServer = async () => {
+        const port = await getFreePort();
+        const baseUrl = `http://127.0.0.1:${port}`;
+        const child = spawn(process.execPath, [path.join(serverDir, 'index.js')], {
+            cwd: serverDir,
+            env: {
+                ...process.env,
+                PORT: String(port),
+                DATA_DIR: dataDir,
+                SITE_ORIGIN: baseUrl,
+                NODE_ENV: 'test'
+            },
+            stdio: ['ignore', 'pipe', 'pipe']
+        });
+        children.push(child);
+        let output = '';
+        child.stdout.on('data', chunk => { output += chunk.toString(); });
+        child.stderr.on('data', chunk => { output += chunk.toString(); });
+        await waitUntilReady(baseUrl, child, () => output);
+        return { child, baseUrl };
+    };
+    t.after(async () => {
+        for (const child of children) {
+            if (child.exitCode === null && child.signalCode === null) {
+                const exited = once(child, 'exit');
+                child.kill();
+                await Promise.race([exited, new Promise(resolve => setTimeout(resolve, 3000))]);
+            }
+        }
+        fs.rmSync(dataDir, { recursive: true, force: true });
+    });
+
+    const first = await startServer();
+    const firstInstance = (await fetch(`${first.baseUrl}/api/setup/status`).then(response => response.json())).instanceId;
+    assert.ok(firstInstance);
+    const setup = await fetch(`${first.baseUrl}/api/setup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            username: 'category-admin',
+            password: 'test-only-password',
+            confirmPassword: 'test-only-password',
+            recoveryCode: 'test-recovery-code-123456'
+        })
+    });
+    assert.equal(setup.status, 201);
+    const { token } = await setup.json();
+    assert.equal((await fetch(`${first.baseUrl}/api/settings`).then(response => response.json())).defaultCategorySeeded, undefined);
+
+    let categories = await fetch(`${first.baseUrl}/api/categories`).then(response => response.json());
+    assert.equal(categories.length, 1);
+    assert.equal(categories[0].name, '应用');
+    assert.equal(categories[0].parentId, null);
+
+    const removed = await fetch(`${first.baseUrl}/api/categories/${categories[0].id}`, {
+        method: 'DELETE',
+        headers: { Authorization: `Basic ${token}` }
+    });
+    assert.equal(removed.status, 200);
+    categories = await fetch(`${first.baseUrl}/api/categories`).then(response => response.json());
+    assert.deepEqual(categories, []);
+
+    const exited = once(first.child, 'exit');
+    first.child.kill();
+    await exited;
+    const second = await startServer();
+    categories = await fetch(`${second.baseUrl}/api/categories`).then(response => response.json());
+    assert.deepEqual(categories, [], 'deleted default category must not be seeded again on restart');
+    const secondStatus = await fetch(`${second.baseUrl}/api/setup/status`).then(response => response.json());
+    assert.equal(secondStatus.instanceId, firstInstance, 'instance id must persist across restarts');
+
+    // 模拟卸载时选择「清除数据」：数据目录整个删掉后重装，应得到新实例 id 和重新补回的默认分类
+    const exitedSecond = once(second.child, 'exit');
+    second.child.kill();
+    await exitedSecond;
+    fs.rmSync(dataDir, { recursive: true, force: true });
+    fs.mkdirSync(dataDir, { recursive: true });
+    const third = await startServer();
+    const thirdStatus = await fetch(`${third.baseUrl}/api/setup/status`).then(response => response.json());
+    assert.equal(thirdStatus.required, true);
+    assert.notEqual(thirdStatus.instanceId, firstInstance);
+    categories = await fetch(`${third.baseUrl}/api/categories`).then(response => response.json());
+    assert.equal(categories.length, 1);
+    assert.equal(categories[0].name, '应用');
+});
+

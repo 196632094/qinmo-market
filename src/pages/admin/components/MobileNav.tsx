@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { 
   LayoutGrid, Layers, Image as ImageIcon, MessageSquare, 
   Bell, FileText, Settings, LogOut, BarChart3, 
-  MoreHorizontal, Moon, Sun, Home, ShieldCheck, Inbox
+  MoreHorizontal, Moon, Sun, Home, ShieldCheck, Inbox, Globe2, Share2
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { useTheme } from '../../../context/ThemeContext';
@@ -27,7 +27,9 @@ const secondaryItems = [
   { id: 'banners', label: '轮播', icon: ImageIcon },
   { id: 'comments', label: '评论', icon: MessageSquare },
   { id: 'notices', label: '公告', icon: Bell },
+  { id: 'shares', label: '分享', icon: Share2 },
   { id: 'security', label: '安全', icon: ShieldCheck },
+  { id: 'external', label: '外网', icon: Globe2 },
   { id: 'settings', label: '设置', icon: Settings },
 ];
 
@@ -138,7 +140,8 @@ const MobileNav: React.FC<MobileNavProps> = ({ activeTab, setActiveTab, onLogout
               aria-current={isActive ? 'page' : undefined}
               className={`relative flex flex-1 flex-col items-center gap-1 rounded-xl p-2 transition-colors ${isActive ? 'text-primary' : 'text-gray-400 dark:text-gray-500'}`}
             >
-              {isActive && <motion.span layoutId="mobile-admin-active" className="absolute inset-0 rounded-xl bg-primary/10" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />}
+              {/* 抽屉打开时高亮归「更多」，同一时刻只允许存在一个高亮块 */}
+              {isActive && !showMore && <motion.span layoutId="mobile-admin-active" className="absolute inset-0 rounded-xl bg-primary/10" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />}
               <Icon className="relative h-6 w-6" />
               <span className="relative text-[10px] font-medium">{item.label}</span>
             </motion.button>
@@ -151,9 +154,9 @@ const MobileNav: React.FC<MobileNavProps> = ({ activeTab, setActiveTab, onLogout
           onClick={() => setShowMore(!showMore)}
           aria-expanded={showMore}
           aria-label="更多管理功能"
-          className={`relative flex flex-1 flex-col items-center gap-1 rounded-xl p-2 transition-colors ${showMore || secondaryItems.some(i => i.id === activeTab) ? 'text-primary' : 'text-gray-400 dark:text-gray-500'}`}
+          className={`relative flex flex-1 flex-col items-center gap-1 rounded-xl p-2 transition-colors ${showMore || (!mainItems.some(item => item.id === activeTab) && secondaryItems.some(i => i.id === activeTab)) ? 'text-primary' : 'text-gray-400 dark:text-gray-500'}`}
         >
-          {(showMore || secondaryItems.some(i => i.id === activeTab)) && <motion.span layoutId="mobile-admin-active" className="absolute inset-0 rounded-xl bg-primary/10" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />}
+          {(showMore || (!mainItems.some(item => item.id === activeTab) && secondaryItems.some(i => i.id === activeTab))) && <motion.span layoutId="mobile-admin-active" className="absolute inset-0 rounded-xl bg-primary/10" transition={{ type: 'spring', stiffness: 400, damping: 28 }} />}
           <MoreHorizontal className="relative h-6 w-6" />
           <span className="relative text-[10px] font-medium">更多</span>
         </motion.button>

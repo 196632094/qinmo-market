@@ -3,6 +3,7 @@ import { motion } from 'framer-motion';
 import { ArrowRight, LockKeyhole, ShieldCheck } from 'lucide-react';
 import axios from 'axios';
 import { appBasePath, appPath, getApiUrl } from '../utils/api';
+import { reconcileClientInstance } from '../utils/clientState';
 import SetupWizard from './SetupWizard';
 import { AdminRouteContext } from '../context/AdminRouteContext';
 
@@ -27,6 +28,12 @@ const AccessGate: React.FC<{ children: ReactNode }> = ({ children }) => {
       try {
         const setup = await axios.get(`${getApiUrl()}/setup/status`);
         if (!active) return;
+        // 服务端数据已清空（卸载重装 / 首次安装）或换了另一份数据：清掉浏览器里属于旧站点的
+        // 深色模式、主题活动、评分、分类 / 首页缓存等并刷新一次，避免看起来像"卸载没清干净"。
+        if (reconcileClientInstance(setup.data.instanceId, setup.data.required === true)) {
+          window.location.reload();
+          return;
+        }
         if (setup.data.required) {
           setSetupRequired(true);
           setLoading(false);

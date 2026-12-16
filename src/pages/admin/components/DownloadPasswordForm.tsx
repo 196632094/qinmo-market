@@ -5,6 +5,7 @@ import { motion } from 'framer-motion';
 import { securityInputClass } from '../../../components/AccessSecurityFields';
 import { getApiUrl } from '../../../utils/api';
 import { useAdmin } from '../context/AdminContext';
+import SelectPicker from '../../../components/SelectPicker';
 
 export interface DownloadPasswordSelection {
   ids: number[];
@@ -74,15 +75,22 @@ export default function DownloadPasswordForm({ selection, onClose }: {
       <form className="space-y-4" onSubmit={submit}>
         <h2 id="app-password-title" className="text-xl font-bold">应用下载密码</h2>
         <p className="text-sm text-gray-500">{selection.label}</p>
-        <label className="block text-sm">操作
-          <select className={securityInputClass} autoFocus value={action} onChange={event => {
-            setAction(event.target.value === 'remove' ? 'remove' : 'set');
-            setConfirmRemove(false);
-          }}>
-            <option value="set">设置独立密码</option>
-            <option value="remove">取消独立密码</option>
-          </select>
-        </label>
+        <div className="block text-sm">操作
+          <SelectPicker
+            ariaLabel="操作类型"
+            autoFocus
+            className={securityInputClass}
+            value={action}
+            onChange={value => {
+              setAction(value === 'remove' ? 'remove' : 'set');
+              setConfirmRemove(false);
+            }}
+            options={[
+              { value: 'set', label: '设置独立密码' },
+              { value: 'remove', label: '取消独立密码' },
+            ]}
+          />
+        </div>
         {action === 'set' ? (
           <>
             <label className="block text-sm">独立下载密码

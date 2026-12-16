@@ -8,7 +8,8 @@ import { motion, AnimatePresence } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
 import DownloadPasswordForm, { type DownloadPasswordSelection } from '../components/DownloadPasswordForm';
 import ListModeToggle from '../../../components/ListModeToggle';
-import { buildCategoryTree, flattenCategoryTree } from '../../../utils/categories';
+import SelectPicker from '../../../components/SelectPicker';
+import CategoryPicker from '../../../components/CategoryPicker';
 import { useInfiniteScroll, useListMode } from '../../../utils/listMode';
 import { normalizePlatform, PLATFORM_FILTERS } from '../../../utils/platforms';
 
@@ -30,7 +31,6 @@ const Apps: React.FC = () => {
   const [currentPage, setCurrentPage] = useState(1);
   const itemsPerPage = 10;
 
-  const categoryOptions = useMemo(() => flattenCategoryTree(buildCategoryTree(categories)), [categories]);
 
   // Filter Logic
   const filteredApps = useMemo(() => {
@@ -120,23 +120,24 @@ const Apps: React.FC = () => {
               onChange={e => { setSearch(e.target.value); setCurrentPage(1); }}
             />
           </div>
-          <select 
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/50 dark:border-gray-600 dark:bg-gray-700 sm:w-auto"
+          <CategoryPicker
+            ariaLabel="按分类筛选"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 transition-all focus:border-primary/50 focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white sm:w-auto sm:min-w-[128px]"
             value={filterCategory}
-            onChange={e => { setFilterCategory(e.target.value); setCurrentPage(1); }}
-          >
-            <option value="All">全部分类</option>
-            {categoryOptions.map(c => <option key={c.id} value={c.name}>{c.depth > 0 ? `${'　'.repeat(c.depth)}└ ${c.name}` : c.name}</option>)}
-          </select>
-          <select
-            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm transition-all focus:outline-none focus:ring-2 focus:ring-primary/50 dark:border-gray-600 dark:bg-gray-700 sm:w-auto"
+            onChange={value => { setFilterCategory(value); setCurrentPage(1); }}
+            categories={categories.filter(category => category.name !== '全部')}
+            leadingOptions={[{ value: 'All', label: '全部分类' }]}
+          />
+          <SelectPicker
+            ariaLabel="按系统筛选"
+            className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 transition-all focus:border-primary/50 focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white sm:w-auto sm:min-w-[112px]"
             value={filterPlatform}
-            onChange={e => { setFilterPlatform(e.target.value); setCurrentPage(1); }}
-            aria-label="按系统筛选"
-          >
-            <option value="All">全部系统</option>
-            {PLATFORM_FILTERS.filter(item => item.value !== '全部').map(item => <option key={item.value} value={item.value}>{item.label}</option>)}
-          </select>
+            onChange={value => { setFilterPlatform(value); setCurrentPage(1); }}
+            options={[
+              { value: 'All', label: '全部系统' },
+              ...PLATFORM_FILTERS.filter(item => item.value !== '全部').map(item => ({ value: item.value, label: item.label })),
+            ]}
+          />
           <ListModeToggle mode={listMode} onChange={setListMode} />
         </div>
         <div className="flex flex-wrap gap-2">

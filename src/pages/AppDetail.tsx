@@ -7,11 +7,12 @@ import { Star, ArrowLeft, Share2, Send, MessageSquare, Info, Download, History, 
 import { motion, AnimatePresence, useIsPresent } from 'framer-motion';
 import { getApiUrl, getAssetUrl } from '../utils/api';
 import { isDesktopPlatform, platformIcon, platformLabel } from '../utils/platforms';
-import { SITE_NAME } from '../utils/siteBrand';
+import { getSiteTitle } from '../utils/siteBrand';
 import { AppDetailSkeleton } from '../components/Skeleton';
 import { useToast } from '../components/Toast';
 import { useBackground } from '../components/BackgroundProvider';
 import { useDownload } from '../components/DownloadProvider';
+import ShareDialog from '../components/ShareDialog';
 
 const appDetailCache: { [key: string]: AppData } = {};
 const relatedAppsCache = new Map<number, AppData[]>();
@@ -29,12 +30,18 @@ const AppDetail: React.FC = () => {
   const initialApp = location.state?.app || cachedApp || null;
   
   const [app, setApp] = useState<AppData | null>(initialApp);
+  const [shareOpen, setShareOpen] = useState(false);
+  const shareTrackedRef = useRef(false);
   const PlatformIcon = platformIcon(app?.platform);
 
   useEffect(() => {
-    if (isPresent && app?.name) {
-      document.title = `${SITE_NAME}-${app.name}`;
-    }
+    if (!isPresent || !app?.name) return;
+    let alive = true;
+    // 浏览器标签标题跟随后台「网站名称」设置，服务端 SEO 已注入正确标题，这里只做前端路由切换后的同步
+    getSiteTitle().then(siteTitle => {
+      if (alive) document.title = `${siteTitle}-${app.name}`;
+    });
+    return () => { alive = false; };
   }, [app?.name, isPresent]);
   const [relatedApps, setRelatedApps] = useState<AppData[]>(() => relatedAppsCache.get(Number(id)) || []);
   const restoredRelatedCards = useRef(relatedApps.length > 0);
@@ -76,6 +83,24 @@ const AppDetail: React.FC = () => {
 
   const { enableApiBackground } = useBackground();
   const API_URL = getApiUrl();
+
+  // 通过分享链接 / 二维码进入时记录一次访问（按来源区分 link / qr），随后把参数从地址栏去掉
+  useEffect(() => {
+    if (shareTrackedRef.current) return;
+    const params = new URLSearchParams(location.search);
+    const code = params.get('share');
+    if (!code) return;
+    shareTrackedRef.current = true;
+    const via = params.get('via') === 'qr' ? 'qr' : 'link';
+    axios.post(`${API_URL}/share/${encodeURIComponent(code)}/visit`, { via })
+      .catch(err => {
+        if (axios.isAxiosError(err) && err.response?.status === 410) showToast('该分享已被关闭', 'info');
+      });
+    params.delete('share');
+    params.delete('via');
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, '', `${location.pathname}${rest ? `?${rest}` : ''}${location.hash}`);
+  }, [API_URL, location.hash, location.pathname, location.search, showToast]);
 
   useEffect(() => {
     if (id) {
@@ -227,27 +252,9 @@ const AppDetail: React.FC = () => {
     void download({ appId: app.id, appName: app.name, url: app.downloadUrl });
   };
 
-  const handleShare = async () => {
-    const shareData = {
-      title: app?.name || '应用分享',
-      text: `来看看这个应用：${app?.name}`,
-      url: window.location.href
-    };
-
-    if (navigator.share) {
-      try {
-        await navigator.share(shareData);
-      } catch (err) {
-        // Ignore abort errors
-      }
-    } else {
-      try {
-        await navigator.clipboard.writeText(window.location.href);
-        showToast('链接已复制到剪贴板', 'success');
-      } catch (err) {
-        showToast('无法复制链接', 'error');
-      }
-    }
+  const handleShare = () => {
+    if (!app) return;
+    setShareOpen(true);
   };
 
   const saveRating = (score: number) => {
@@ -349,11 +356,16 @@ const AppDetail: React.FC = () => {
         </button>
       </div>
 
-      {/* Desktop Header Back Button */}
+      {/* Desktop Header: 返回在左，分享固定在右上 */}
       <div data-detail-reveal="heading" className="hidden md:block max-w-5xl mx-auto pt-6 px-6">
-        <button onClick={handleBack} className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-primary transition-colors">
-          <ArrowLeft className="w-5 h-5" /> 返回列表
-        </button>
+        <div className="flex items-center justify-between gap-4">
+          <button type="button" onClick={handleBack} className="flex items-center gap-2 text-gray-600 dark:text-gray-400 hover:text-primary transition-colors">
+            <ArrowLeft className="w-5 h-5" /> 返回列表
+          </button>
+          <button type="button" onClick={handleShare} className="icon-button" aria-label="分享应用" title="分享应用">
+            <Share2 className="w-5 h-5" />
+          </button>
+        </div>
       </div>
 
       <div className="max-w-5xl mx-auto">
@@ -725,7 +737,7 @@ const AppDetail: React.FC = () => {
         <AnimatePresence>
           {isPresent && (
             <motion.div
-              className="hidden md:flex fixed bottom-10 right-10 z-[100]"
+              className="hidden md:flex fixed bottom-10 right-10 z-[100] items-center gap-3"
               initial={{ opacity: 0, scale: 0.94, y: 14 }}
               animate={{ opacity: 1, scale: 1, y: 0, transition: { duration: 0.24, delay: 0.34, ease: 'easeOut' } }}
               exit={{ opacity: 0, scale: 0.95, y: 10, pointerEvents: 'none', transition: { duration: 0.12 } }}
@@ -743,6 +755,12 @@ const AppDetail: React.FC = () => {
         </AnimatePresence>,
         document.body
       )}
+
+      <ShareDialog
+        open={shareOpen}
+        target={app ? { kind: 'app', app } : null}
+        onClose={() => setShareOpen(false)}
+      />
 
       {/* Image Preview Modal */}
       {isPresent && createPortal(

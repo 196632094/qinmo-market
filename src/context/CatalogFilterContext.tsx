@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState } from 'react';
+import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 export interface CatalogFilter {
   category: string;
@@ -46,12 +46,13 @@ export const CatalogFilterProvider: React.FC<{ children: React.ReactNode }> = ({
     }
   }, [filter]);
 
-  const setFilter = (patch: Partial<CatalogFilter>) => setFilterState(prev => ({ ...prev, ...patch }));
-  const resetFilter = () => setFilterState(DEFAULT_FILTER);
+  const setFilter = useCallback((patch: Partial<CatalogFilter>) => setFilterState(prev => ({ ...prev, ...patch })), []);
+  const resetFilter = useCallback(() => setFilterState(DEFAULT_FILTER), []);
   const isFiltered = filter.category !== DEFAULT_FILTER.category || filter.platform !== DEFAULT_FILTER.platform || filter.sort !== DEFAULT_FILTER.sort;
+  const value = useMemo(() => ({ filter, setFilter, resetFilter, isFiltered }), [filter, setFilter, resetFilter, isFiltered]);
 
   return (
-    <CatalogFilterContext.Provider value={{ filter, setFilter, resetFilter, isFiltered }}>
+    <CatalogFilterContext.Provider value={value}>
       {children}
     </CatalogFilterContext.Provider>
   );

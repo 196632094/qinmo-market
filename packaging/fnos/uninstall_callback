@@ -9,17 +9,24 @@ cleanup_error() {
 }
 
 appname=com.qinmo.market
-[[ "${TRIM_APP_STATUS:-}" == UNINSTALL && "${TRIM_APPNAME:-}" == "$appname" ]] ||
+# 正常卸载流程会带 TRIM_APP_STATUS=UNINSTALL；个别系统版本回调里不提供该变量，此时只由向导参数决定是否清理。
+[[ -z "${TRIM_APP_STATUS:-}" || "${TRIM_APP_STATUS:-}" == UNINSTALL ]] ||
+    cleanup_error "卸载环境不正确。"
+[[ "${TRIM_APPNAME:-}" == "$appname" ]] ||
     cleanup_error "卸载环境不正确。"
 
 state="${TRIM_PKGVAR:-}"
 [[ "$state" == /* ]] || cleanup_error "应用数据路径无效。"
 [[ -e "$state" || -L "$state" ]] || exit 0
 state="$(realpath -e -- "$state")" || cleanup_error "无法解析应用数据路径。"
-[[ -d "$state" && "${state##*/}" == "$appname" ]] ||
-    cleanup_error "路径不属于沁沫市场的数据目录。"
+# TRIM_PKGVAR 通常解析为 /volX/@appdata/<appname>；兼容该变量仍指向 /var/apps/<appname>/var 的情况。
+case "$state" in
+    */@appdata/"$appname"|*/apps/"$appname"/var) ;;
+    *) cleanup_error "路径不属于沁沫市场的数据目录。" ;;
+esac
+[[ -d "$state" ]] || cleanup_error "应用数据目录无效。"
 
-data="$state/data"
-[[ ! -L "$data" ]] || cleanup_error "数据子目录是符号链接。"
-rm -rf --one-file-system -- "$data"
-rm -f -- "$state/site.log" "$state/site.log.1"
+# 用户明确选择「清除数据」：清空应用数据目录里的全部内容（管理员账号、站点设置、分类、
+# 应用与上传文件、访问统计、登录失败日志、站点日志、锁文件与临时文件），不留残留。
+find "$state" -mindepth 1 -maxdepth 1 -exec rm -rf --one-file-system -- {} +
+rmdir -- "$state" 2>/dev/null || true

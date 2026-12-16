@@ -17,6 +17,7 @@ const ACCENTS: Record<Platform, string> = {
   macOS: 'text-slate-700 dark:text-slate-200',
   Linux: 'text-amber-600 dark:text-amber-400',
   PC: 'text-blue-600 dark:text-blue-400',
+  fnOS: 'text-cyan-600 dark:text-cyan-400',
 };
 
 // 分段选择：每个系统一个带图标的按钮，选中的那块浮起来，和原来的 Android / PC 切换同一个样式

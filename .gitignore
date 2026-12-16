@@ -4,6 +4,7 @@ server/node_modules/
 
 # Build output
 dist/
+dist-backup-*/
 
 # Runtime data and local credentials
 server/data.json
@@ -30,3 +31,4 @@ Thumbs.db
 # Local tooling data and archives
 .opencode/
 *.zip
+.qoder-input-images/

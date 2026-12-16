@@ -1,13 +1,17 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import axios from 'axios';
 import { useAdmin } from '../context/AdminContext';
 import { AppData, Draft } from '../../../types';
 import { getApiUrl, getAssetUrl } from '../../../utils/api';
-import { Edit, Trash2, FolderInput, Plus, X, Check, Send } from 'lucide-react';
+import { Edit, Trash2, FolderInput, FolderSync, Plus, X, Check, Send, Search } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import AppModal from '../components/AppModal';
-import { PLATFORM_OPTIONS, platformLabel } from '../../../utils/platforms';
+import CategoryPicker from '../../../components/CategoryPicker';
+import AutoImportModal from '../components/AutoImportModal';
+import SelectPicker from '../../../components/SelectPicker';
+import Pagination from '../../../components/Pagination';
+import { PLATFORM_OPTIONS, PLATFORM_FILTERS, normalizePlatform, platformLabel } from '../../../utils/platforms';
 
 const API_URL = getApiUrl();
 const easeOut = [0.22, 1, 0.36, 1] as const;
@@ -49,12 +53,19 @@ const Drafts: React.FC = () => {
   const [editing, setEditing] = useState<Draft | null>(null);
   const [creating, setCreating] = useState(false);
 
+  const [search, setSearch] = useState('');
+  const [filterCategory, setFilterCategory] = useState('All');
+  const [filterPlatform, setFilterPlatform] = useState('All');
+  const [currentPage, setCurrentPage] = useState(1);
+  const itemsPerPage = 10;
+
   const [selected, setSelected] = useState<number[]>([]);
   const [batchCategory, setBatchCategory] = useState('');
   const [batchPlatform, setBatchPlatform] = useState('');
   const [batchBusy, setBatchBusy] = useState(false);
 
   const [showImport, setShowImport] = useState(false);
+  const [showAutoImport, setShowAutoImport] = useState(false);
   const [importPath, setImportPath] = useState('');
   const [importCategory, setImportCategory] = useState('');
   const [importMode, setImportMode] = useState<'draft' | 'publish'>('draft');
@@ -97,12 +108,53 @@ const Drafts: React.FC = () => {
     if (!importCategory && categories.length > 0) setImportCategory(categories[0].name);
   }, [categories, importCategory]);
 
+  // 搜索应用：名称、分类、版本、大小、描述、开发者、包名、系统、源文件名都能匹配
+  const filteredDrafts = useMemo(() => {
+    const keyword = search.trim().toLowerCase();
+    return drafts.filter(draft => {
+      const matchesCategory = filterCategory === 'All' || (draft.category || '') === filterCategory;
+      const matchesPlatform = filterPlatform === 'All' || normalizePlatform(draft.platform) === filterPlatform;
+      if (!matchesCategory || !matchesPlatform) return false;
+      if (!keyword) return true;
+      return [
+        draft.name, draft.category, draft.version, draft.size, draft.description,
+        draft.developer, draft.packageName, draft.platform, draft.sourceFile, draft.downloadUrl,
+      ].some(value => String(value || '').toLowerCase().includes(keyword));
+    });
+  }, [drafts, search, filterCategory, filterPlatform]);
+
+  const hasFilter = search.trim() !== '' || filterCategory !== 'All' || filterPlatform !== 'All';
+  const totalPages = Math.ceil(filteredDrafts.length / itemsPerPage);
+
+  useEffect(() => {
+    if (currentPage > totalPages && totalPages > 0) setCurrentPage(totalPages);
+  }, [totalPages, currentPage]);
+
+  const paginatedDrafts = useMemo(
+    () => filteredDrafts.slice((currentPage - 1) * itemsPerPage, currentPage * itemsPerPage),
+    [filteredDrafts, currentPage]
+  );
+
+  const changeSearch = (value: string) => { setSearch(value); setCurrentPage(1); };
+  const changeCategory = (value: string) => { setFilterCategory(value); setCurrentPage(1); };
+  const changePlatform = (value: string) => { setFilterPlatform(value); setCurrentPage(1); };
+  const clearFilters = () => { setSearch(''); setFilterCategory('All'); setFilterPlatform('All'); setCurrentPage(1); };
+
+  // 筛选后把不可见的选中项取消掉，避免批量操作误伤隐藏的草稿
+  useEffect(() => {
+    const visible = new Set(filteredDrafts.map(draft => draft.id));
+    setSelected(prev => {
+      const next = prev.filter(id => visible.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [filteredDrafts]);
+
   const toggleSelect = (id: number) => {
     setSelected(prev => prev.includes(id) ? prev.filter(item => item !== id) : [...prev, id]);
   };
 
-  const allSelected = drafts.length > 0 && selected.length === drafts.length;
-  const toggleSelectAll = () => setSelected(allSelected ? [] : drafts.map(draft => draft.id));
+  const allSelected = filteredDrafts.length > 0 && filteredDrafts.every(draft => selected.includes(draft.id));
+  const toggleSelectAll = () => setSelected(allSelected ? [] : filteredDrafts.map(draft => draft.id));
 
   const handleDelete = async (draft: Draft) => {
     if (!confirm(`确定要删除草稿「${draft.name || '未命名'}」吗？`)) return;
@@ -170,11 +222,46 @@ const Drafts: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap justify-between gap-4 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
-        <p className="text-sm text-gray-500 dark:text-gray-400 self-center">
-          草稿不会公开显示，可以先存着，之后再补充信息并发布。
-        </p>
-        <div className="flex flex-wrap gap-2">
+      <div className="flex flex-col gap-3 bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border border-gray-100 dark:border-gray-700">
+        <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+          <div className="flex flex-1 flex-col gap-2 sm:flex-row sm:flex-wrap">
+            <div className="relative flex-1 max-w-xs">
+              <Search className="absolute left-3 top-2.5 text-gray-400 w-4 h-4" />
+              <input
+                type="text"
+                placeholder="搜索应用..."
+                aria-label="搜索草稿应用"
+                className="w-full pl-9 pr-9 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all"
+                value={search}
+                onChange={e => changeSearch(e.target.value)}
+              />
+              {search && (
+                <button type="button" onClick={() => changeSearch('')} aria-label="清除搜索"
+                  className="absolute right-2 top-2 rounded-full p-1 text-gray-400 transition-colors hover:bg-gray-200 hover:text-gray-600 dark:hover:bg-gray-600 dark:hover:text-gray-200">
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <CategoryPicker
+              ariaLabel="按分类筛选草稿"
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 transition-all focus:border-primary/50 focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white sm:w-auto sm:min-w-[128px]"
+              value={filterCategory}
+              onChange={changeCategory}
+              categories={categories.filter(item => item.name !== '全部')}
+              leadingOptions={[{ value: 'All', label: '全部分类' }]}
+            />
+            <SelectPicker
+              ariaLabel="按系统筛选草稿"
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-800 transition-all focus:border-primary/50 focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white sm:w-auto sm:min-w-[112px]"
+              value={filterPlatform}
+              onChange={changePlatform}
+              options={[
+                { value: 'All', label: '全部系统' },
+                ...PLATFORM_FILTERS.filter(item => item.value !== '全部').map(item => ({ value: item.value, label: item.label })),
+              ]}
+            />
+          </div>
+          <div className="flex flex-wrap gap-2">
           <motion.button
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.95 }}
@@ -186,17 +273,35 @@ const Drafts: React.FC = () => {
           <motion.button
             whileHover={{ scale: 1.02 }}
             whileTap={{ scale: 0.95 }}
+            onClick={() => setShowAutoImport(true)}
+            className="flex items-center gap-2 rounded-xl bg-primary/10 px-4 py-2 text-sm font-medium text-primary transition-colors hover:bg-primary/20"
+          >
+            <FolderSync className="w-4 h-4" /> 自动入库
+          </motion.button>
+          <motion.button
+            whileHover={{ scale: 1.02 }}
+            whileTap={{ scale: 0.95 }}
             onClick={() => setCreating(true)}
             className="bg-primary text-white px-4 py-2 rounded-xl flex items-center gap-2 hover:bg-primary/90 shadow-lg shadow-primary/30 transition-all text-sm font-medium"
           >
             <Plus className="w-5 h-5" /> 新建草稿
           </motion.button>
+          </div>
         </div>
+        <p className="text-xs text-gray-400 dark:text-gray-500">
+          草稿不会公开显示，可以先存着，之后再补充信息并发布。共 {drafts.length} 条
+          {hasFilter && (
+            <>
+              ，当前匹配 <span className="font-medium text-primary">{filteredDrafts.length}</span> 条
+              <button type="button" onClick={clearFilters} className="ml-2 font-medium text-primary hover:underline">清除筛选</button>
+            </>
+          )}。
+        </p>
       </div>
 
       {/* 批量操作栏：选中草稿后出现 */}
       <AnimatePresence initial={false}>
-        {drafts.length > 0 && (
+        {filteredDrafts.length > 0 && (
           <motion.div
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
@@ -218,24 +323,23 @@ const Drafts: React.FC = () => {
 
             {selected.length > 0 && (
               <>
-                <select
+                <CategoryPicker
+                  categories={categories.filter(item => item.name !== '全部')}
                   value={batchCategory}
-                  onChange={event => setBatchCategory(event.target.value)}
-                  aria-label="批量修改分类"
-                  className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-700"
-                >
-                  <option value="">改分类…</option>
-                  {categories.map(category => <option key={category.id} value={category.name}>{category.name}</option>)}
-                </select>
-                <select
+                  onChange={setBatchCategory}
+                  ariaLabel="批量修改分类"
+                  className="min-w-[128px] rounded-xl border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-700"
+                />
+                <SelectPicker
+                  ariaLabel="批量修改系统标识"
                   value={batchPlatform}
-                  onChange={event => setBatchPlatform(event.target.value)}
-                  aria-label="批量修改系统标识"
-                  className="rounded-xl border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm dark:border-gray-600 dark:bg-gray-700"
-                >
-                  <option value="">改系统…</option>
-                  {PLATFORM_OPTIONS.map(option => <option key={option.value} value={option.value}>{option.label}</option>)}
-                </select>
+                  onChange={setBatchPlatform}
+                  className="min-w-[128px] rounded-xl border border-gray-200 bg-gray-50 px-3 py-1.5 text-sm text-gray-800 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                  options={[
+                    { value: '', label: '改系统…' },
+                    ...PLATFORM_OPTIONS.map(option => ({ value: option.value, label: option.label })),
+                  ]}
+                />
                 <motion.button
                   whileTap={{ scale: 0.96 }}
                   type="button"
@@ -269,101 +373,128 @@ const Drafts: React.FC = () => {
         )}
       </AnimatePresence>
 
-      {/* 静默刷新时只在顶部走一条进度条，列表不动 */}
-      <AnimatePresence initial={false}>
-        {refreshing && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            className="h-1 w-full overflow-hidden rounded-full bg-primary/10"
-          >
+      {/* 列表区：进度条绝对定位叠在顶部，出现/消失都不推挤内容，避免闪跳 */}
+      <div className="relative">
+        <AnimatePresence initial={false}>
+          {refreshing && (
             <motion.div
-              className="h-full w-1/3 rounded-full bg-primary"
-              animate={{ x: ['-100%', '320%'] }}
-              transition={{ duration: 1.1, repeat: Infinity, ease: 'linear' }}
-            />
-          </motion.div>
-        )}
-      </AnimatePresence>
+              key="refreshing-bar"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              className="pointer-events-none absolute inset-x-0 -top-3 z-10 h-1 overflow-hidden rounded-full bg-primary/10"
+            >
+              <div className="anim-refresh-bar h-full w-1/3 rounded-full bg-primary" />
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-      <AnimatePresence mode="wait" initial={false}>
-        {loading && showSkeleton ? (
-          <motion.div
-            key="skeleton"
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.18, ease: easeOut }}
-            className="space-y-3"
-          >
-            <DraftSkeleton />
-            <DraftSkeleton />
-            <DraftSkeleton />
-          </motion.div>
-        ) : !loading && drafts.length === 0 ? (
-          <motion.div
-            key="empty"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.25, ease: easeOut }}
-            className="surface-panel py-12 text-center text-gray-400"
-          >
-            草稿箱是空的
-          </motion.div>
-        ) : (
-          <motion.div key="list" layout className="space-y-3">
-            <AnimatePresence>
-              {drafts.map(draft => (
-                <motion.div
-                  key={draft.id}
-                  layout
-                  initial={{ opacity: 0, y: 10, scale: 0.99 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.16 } }}
-                  transition={{ duration: 0.26, ease: easeOut }}
-                  className={`bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border flex items-center gap-4 transition-colors ${selected.includes(draft.id) ? 'border-primary/40' : 'border-gray-100 dark:border-gray-700'}`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => toggleSelect(draft.id)}
-                    aria-label={selected.includes(draft.id) ? `取消选择${draft.name || '草稿'}` : `选择${draft.name || '草稿'}`}
-                    aria-pressed={selected.includes(draft.id)}
-                    className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${selected.includes(draft.id) ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600'}`}
+        {/* 接口很快返回时不渲染任何占位；骨架屏与列表之间用淡出→淡入衔接，不再硬切闪烁 */}
+        <AnimatePresence mode="wait" initial={false}>
+          {loading && showSkeleton ? (
+            <motion.div
+              key="skeleton"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0, transition: { duration: 0.12, ease: 'easeOut' } }}
+              transition={{ duration: 0.18, ease: easeOut }}
+              className="space-y-3"
+            >
+              <DraftSkeleton />
+              <DraftSkeleton />
+              <DraftSkeleton />
+            </motion.div>
+          ) : !loading && drafts.length === 0 ? (
+            <motion.div
+              key="empty"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.1 } }}
+              transition={{ duration: 0.26, ease: easeOut }}
+              className="surface-panel py-12 text-center text-gray-400"
+            >
+              草稿箱是空的
+            </motion.div>
+          ) : !loading && filteredDrafts.length === 0 ? (
+            <motion.div
+              key="no-result"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.1 } }}
+              transition={{ duration: 0.26, ease: easeOut }}
+              className="surface-panel py-12 text-center text-gray-400"
+            >
+              <Search className="mx-auto mb-3 h-8 w-8 text-gray-300 dark:text-gray-600" />
+              <p className="text-sm font-medium text-gray-500 dark:text-gray-300">没有匹配的草稿</p>
+              <p className="mt-1 text-xs">换个关键词或筛选条件试试</p>
+              <button type="button" onClick={clearFilters}
+                className="mt-4 rounded-xl bg-primary/10 px-4 py-2 text-xs font-medium text-primary transition-colors hover:bg-primary/20">
+                清除筛选
+              </button>
+            </motion.div>
+          ) : !loading ? (
+            <motion.div
+              key="list"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, transition: { duration: 0.1 } }}
+              transition={{ duration: 0.26, ease: easeOut }}
+              className="space-y-3"
+            >
+              <AnimatePresence initial={false}>
+                {paginatedDrafts.map(draft => (
+                  <motion.div
+                    key={draft.id}
+                    layout
+                    initial={false}
+                    exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.16 } }}
+                    transition={{ type: 'spring', stiffness: 380, damping: 36 }}
+                    className={`bg-white dark:bg-gray-800 p-4 rounded-2xl shadow-sm border flex items-center gap-4 transition-colors ${selected.includes(draft.id) ? 'border-primary/40' : 'border-gray-100 dark:border-gray-700'}`}
                   >
-                    {selected.includes(draft.id) && <Check className="h-4 w-4" />}
-                  </button>
-                  <img src={getAssetUrl(draft.icon || '')} className="w-14 h-14 rounded-xl bg-gray-100 dark:bg-gray-700 object-cover" alt="" />
-                  <div className="flex-1 min-w-0">
-                    <h3 className="font-bold text-gray-800 dark:text-white truncate">{draft.name || '未命名草稿'}</h3>
-                    <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
-                      {draft.category || '未分类'} • {platformLabel(draft.platform)} • {draft.version || '版本未填'} • {draft.size || '大小未填'}
-                    </p>
-                    <p className="text-xs text-gray-400 truncate">保存于 {new Date(draft.savedAt).toLocaleString('zh-CN')}</p>
-                  </div>
-                  <div className="flex shrink-0 gap-2">
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => setEditing(draft)}
-                      className="px-3 py-1.5 bg-primary/10 rounded-lg text-xs font-medium text-primary flex items-center gap-1"
+                    <button
+                      type="button"
+                      onClick={() => toggleSelect(draft.id)}
+                      aria-label={selected.includes(draft.id) ? `取消选择${draft.name || '草稿'}` : `选择${draft.name || '草稿'}`}
+                      aria-pressed={selected.includes(draft.id)}
+                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-full border-2 transition-colors ${selected.includes(draft.id) ? 'border-primary bg-primary text-white' : 'border-gray-200 dark:border-gray-600'}`}
                     >
-                      <Edit className="w-3.5 h-3.5" /> 编辑发布
-                    </motion.button>
-                    <motion.button
-                      whileTap={{ scale: 0.95 }}
-                      onClick={() => handleDelete(draft)}
-                      className="px-3 py-1.5 bg-red-50 dark:bg-red-900/20 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 flex items-center gap-1"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" /> 删除
-                    </motion.button>
-                  </div>
-                </motion.div>
-              ))}
-            </AnimatePresence>
-          </motion.div>
-        )}
-      </AnimatePresence>
+                      {selected.includes(draft.id) && <Check className="h-4 w-4" />}
+                    </button>
+                    <img src={getAssetUrl(draft.icon || '')} className="w-14 h-14 rounded-xl bg-gray-100 dark:bg-gray-700 object-cover" alt="" />
+                    <div className="flex-1 min-w-0">
+                      <h3 className="font-bold text-gray-800 dark:text-white truncate">{draft.name || '未命名草稿'}</h3>
+                      <p className="text-xs text-gray-500 dark:text-gray-400 truncate">
+                        {draft.category || '未分类'} • {platformLabel(draft.platform)} • {draft.version || '版本未填'} • {draft.size || '大小未填'}
+                      </p>
+                      <p className="text-xs text-gray-400 truncate">保存于 {new Date(draft.savedAt).toLocaleString('zh-CN')}</p>
+                    </div>
+                    <div className="flex shrink-0 gap-2">
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => setEditing(draft)}
+                        className="px-3 py-1.5 bg-primary/10 rounded-lg text-xs font-medium text-primary flex items-center gap-1"
+                      >
+                        <Edit className="w-3.5 h-3.5" /> 编辑发布
+                      </motion.button>
+                      <motion.button
+                        whileTap={{ scale: 0.95 }}
+                        onClick={() => handleDelete(draft)}
+                        className="px-3 py-1.5 bg-red-50 dark:bg-red-900/20 rounded-lg text-xs font-medium text-red-600 dark:text-red-400 flex items-center gap-1"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" /> 删除
+                      </motion.button>
+                    </div>
+                  </motion.div>
+                ))}
+              </AnimatePresence>
+            </motion.div>
+          ) : null}
+        </AnimatePresence>
+      </div>
+
+      {!loading && (
+        <Pagination currentPage={currentPage} totalPages={totalPages} onPageChange={setCurrentPage} className="mt-2" />
+      )}
 
       <AppModal
         isOpen={editing !== null || creating}
@@ -372,6 +503,18 @@ const Drafts: React.FC = () => {
         draftId={editing?.id}
         categories={categories}
         onSaved={() => fetchDrafts(true)}
+      />
+
+      <AutoImportModal
+        open={showAutoImport}
+        onClose={() => {
+          setShowAutoImport(false);
+          fetchDrafts(true);
+          fetchApps();
+        }}
+        categories={categories}
+        getAuthHeader={getAuthHeader}
+        onRefresh={() => { fetchDrafts(true); fetchApps(); }}
       />
 
       {createPortal(
@@ -411,18 +554,18 @@ const Drafts: React.FC = () => {
                         placeholder="例如：/vol1/1000/安装包"
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                       />
-                      <p className="mt-1 text-xs text-gray-500">填写服务器上存放安装包的文件夹路径，会扫描其中的 apk / ipa / exe / msi / dmg / pkg / deb / rpm 等安装包（最多 5 层、200 个），并自动识别系统。</p>
+                      <p className="mt-1 text-xs text-gray-500">填写服务器上存放安装包的文件夹路径（如飞牛 NAS 上授权给应用的文件夹），会扫描 apk / ipa / fpk / exe / msi / dmg / pkg / deb / rpm 等安装包（最多 5 层、200 个），自动刮削名称、版本、图标与系统；已存在或重复的包会自动跳过。</p>
                     </div>
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">导入到分类</label>
-                      <select
+                      <CategoryPicker
+                        categories={categories.filter(item => item.name !== '全部')}
                         value={importCategory}
-                        onChange={e => setImportCategory(e.target.value)}
+                        onChange={setImportCategory}
+                        ariaLabel="导入到分类"
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
-                      >
-                        {categories.map(category => <option key={category.id} value={category.name}>{category.name}</option>)}
-                      </select>
+                      />
                     </div>
 
                     <div>
@@ -433,7 +576,7 @@ const Drafts: React.FC = () => {
                           onClick={() => setImportMode('draft')}
                           className={`flex-1 py-2 rounded-lg text-sm font-medium transition-all ${importMode === 'draft' ? 'bg-white dark:bg-gray-600 shadow text-primary' : 'text-gray-500'}`}
                         >
-                          存为草稿
+                          存为草稿（待上架）
                         </button>
                         <button
                           type="button"
@@ -444,7 +587,7 @@ const Drafts: React.FC = () => {
                         </button>
                       </div>
                       <p className="mt-1 text-xs text-gray-500">
-                        {importMode === 'draft' ? '先放进草稿箱，逐个补充信息后再发布。' : '立即出现在应用列表中，APK / IPA 会自动解析图标、版本和大小。'}
+                        {importMode === 'draft' ? '先放进草稿箱等待上架，可批量改分类 / 系统后再发布。' : '立即出现在应用列表中，APK / IPA / FPK 会自动解析图标、版本和大小。'}
                       </p>
                     </div>
                   </form>

@@ -14,11 +14,11 @@ const Banners: React.FC = () => {
   const { banners, deleteBanner, siteSettings, fetchSettings, getAuthHeader } = useAdmin();
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [editingBanner, setEditingBanner] = useState<Banner | null>(null);
-  const [bannersEnabled, setBannersEnabled] = useState(siteSettings.showBanners !== false);
+  const [bannersEnabled, setBannersEnabled] = useState(siteSettings.showBanners === true);
   const [savingSwitch, setSavingSwitch] = useState(false);
 
   useEffect(() => {
-    setBannersEnabled(siteSettings.showBanners !== false);
+    setBannersEnabled(siteSettings.showBanners === true);
   }, [siteSettings.showBanners]);
 
   // 开关先动起来再保存，失败才退回原状态

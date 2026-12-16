@@ -26,6 +26,11 @@ export interface PageAnimationPreset {
   edgeShadow: boolean;
 }
 
+// iOS 推入时详情页左边缘的投影：进入渐显、退出渐隐，和位移共用一条曲线，
+// 不能用静态 CSS 类，否则页面卸载那一刻阴影会突然消失，跟进入过程不衔接
+export const EDGE_SHADOW_ACTIVE = '-24px 0 48px rgba(15, 23, 42, 0.18)';
+export const EDGE_SHADOW_NONE = '-24px 0 48px rgba(15, 23, 42, 0)';
+
 export const PAGE_ANIMATIONS: PageAnimationPreset[] = [
   {
     key: 'classic',

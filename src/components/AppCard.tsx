@@ -22,7 +22,6 @@ const AppCard: React.FC<AppCardProps> = ({ app }) => {
 
   return (
     <motion.article
-      layout="position"
       id={`app-card-${app.id}`}
       whileHover={{ y: -5, scale: 1.01 }}
       whileTap={{ scale: 0.985 }}
@@ -75,4 +74,4 @@ const AppCard: React.FC<AppCardProps> = ({ app }) => {
   );
 };
 
-export default AppCard;
+export default React.memo(AppCard);

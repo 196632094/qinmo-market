@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, ReactNod
 import axios from 'axios';
 import { AppData, Category, Banner, Comment, Notice, Submission, SiteSettings, type PageAnimationKey } from '../../../types';
 import { getApiUrl } from '../../../utils/api';
+import { INITIAL_SITE_LOGO, INITIAL_SITE_TITLE } from '../../../utils/siteBrand';
 
 const API_URL = getApiUrl();
 
@@ -75,7 +76,11 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
   const [notices, setNotices] = useState<Notice[]>([]);
   const [comments, setComments] = useState<Comment[]>([]);
   const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [siteSettings, setSiteSettings] = useState<SiteSettings>({});
+  // 用服务端内联的品牌信息初始化，首屏不闪默认值；随后 fetchSettings 拉全量配置覆盖
+  const [siteSettings, setSiteSettings] = useState<SiteSettings>(() => ({
+    title: INITIAL_SITE_TITLE,
+    logo: INITIAL_SITE_LOGO,
+  }));
 
   // Pagination
   const [downloadsPage, setDownloadsPage] = useState(1);
@@ -187,14 +192,20 @@ export const AdminProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       });
   };
 
+  const submissionsSearchTimer = useRef<number | undefined>(undefined);
   const setSubmissionsSearch = (search: string) => {
     setSearch(search);
-    fetchSubmissions(1, search);
+    // 输入时不用每敲一个字就发一次请求，停顿后只查最后一次
+    window.clearTimeout(submissionsSearchTimer.current);
+    submissionsSearchTimer.current = window.setTimeout(() => fetchSubmissions(1, search), 260);
   };
 
   const refreshSubmissions = () => fetchSubmissions(submissionsQuery.current.page);
 
-  useEffect(() => () => submissionsRequest.current?.abort(), [token]);
+  useEffect(() => () => {
+    window.clearTimeout(submissionsSearchTimer.current);
+    submissionsRequest.current?.abort();
+  }, [token]);
 
   const fetchDownloads = (page: number) => {
     if (!token) return;

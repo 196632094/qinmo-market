@@ -1,4 +1,5 @@
-import { createContext, ReactNode, useContext, useLayoutEffect, useState } from 'react';
+import { createContext, ReactNode, useCallback, useContext, useLayoutEffect, useMemo, useState } from 'react';
+import { buildPrimaryPalette, normalizeHex } from '../utils/themeColor';
 
 export type ThemeId = 'classic' | 'minimal' | 'fresh' | 'warm';
 
@@ -19,6 +20,9 @@ export const THEME_OPTIONS: Array<{
 interface ThemeContextValue {
   theme: ThemeId;
   setTheme: (theme: ThemeId) => void;
+  // 自定义主题色（#rrggbb），null 表示用当前主题自带的主色
+  customColor: string | null;
+  setCustomColor: (color: string | null) => void;
   isDark: boolean;
   setIsDark: (dark: boolean) => void;
   toggleDark: () => void;
@@ -45,9 +49,25 @@ function getInitialDark() {
   }
 }
 
+function getInitialCustomColor(): string | null {
+  try {
+    return normalizeHex(localStorage.getItem('site-theme-color') || '');
+  } catch {
+    return null;
+  }
+}
+
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setTheme] = useState<ThemeId>(getInitialTheme);
+  const [theme, setThemeState] = useState<ThemeId>(getInitialTheme);
+  const [customColor, setCustomColor] = useState<string | null>(getInitialCustomColor);
   const [isDark, setIsDark] = useState(getInitialDark);
+
+  // 选回预设主题就恢复它自带的主色
+  const setTheme = useCallback((next: ThemeId) => {
+    setThemeState(next);
+    setCustomColor(null);
+  }, []);
+  const toggleDark = useCallback(() => setIsDark(current => !current), []);
 
   useLayoutEffect(() => {
     const root = document.documentElement;
@@ -55,16 +75,27 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     root.classList.toggle('dark', isDark);
     root.style.colorScheme = isDark ? 'dark' : 'light';
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', isDark ? '#0f172a' : '#f8fafc');
+    // 自定义颜色直接覆盖 primary 色阶，没设就清掉覆盖回到主题默认
+    const palette = customColor ? buildPrimaryPalette(customColor) : null;
+    for (const stop of [50, 100, 200, 300, 400, 500, 600, 700, 800, 900]) {
+      const name = `--primary-${stop}`;
+      if (palette) root.style.setProperty(name, palette[name]);
+      else root.style.removeProperty(name);
+    }
     try {
       localStorage.setItem('site-theme', theme);
       localStorage.setItem('theme', isDark ? 'dark' : 'light');
+      if (customColor) localStorage.setItem('site-theme-color', customColor);
+      else localStorage.removeItem('site-theme-color');
     } catch {
       // The visual theme still works when storage is unavailable.
     }
-  }, [theme, isDark]);
+  }, [theme, isDark, customColor]);
+
+  const value = useMemo(() => ({ theme, setTheme, customColor, setCustomColor, isDark, setIsDark, toggleDark }), [theme, setTheme, customColor, isDark, toggleDark]);
 
   return (
-    <ThemeContext.Provider value={{ theme, setTheme, isDark, setIsDark, toggleDark: () => setIsDark(!isDark) }}>
+    <ThemeContext.Provider value={value}>
       {children}
     </ThemeContext.Provider>
   );

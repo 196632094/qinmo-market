@@ -3,6 +3,7 @@ import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Check, Moon, Palette, Sun, X } from 'lucide-react';
 import { THEME_OPTIONS, useTheme } from '../context/ThemeContext';
+import { normalizeHex } from '../utils/themeColor';
 
 interface ThemeSwitcherProps {
   variant?: 'icon' | 'inline';
@@ -10,10 +11,22 @@ interface ThemeSwitcherProps {
 }
 
 const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({ variant = 'icon', className = '' }) => {
-  const { theme, setTheme, isDark, toggleDark } = useTheme();
+  const { theme, setTheme, customColor, setCustomColor, isDark, toggleDark } = useTheme();
   const [open, setOpen] = useState(false);
+  const [hexInput, setHexInput] = useState(customColor || '#2563eb');
   const titleId = useId();
   const currentTheme = THEME_OPTIONS.find(item => item.id === theme) || THEME_OPTIONS[0];
+
+  useEffect(() => {
+    if (customColor) setHexInput(customColor);
+  }, [customColor]);
+
+  // 只有输成合法颜色才生效，边打字边预览
+  const applyHex = (value: string) => {
+    setHexInput(value);
+    const normalized = normalizeHex(value);
+    if (normalized) setCustomColor(normalized);
+  };
 
   useEffect(() => {
     if (!open) return;
@@ -134,6 +147,37 @@ const ThemeSwitcher: React.FC<ThemeSwitcherProps> = ({ variant = 'icon', classNa
                       </motion.button>
                     );
                   })}
+                </div>
+
+                <div className="mt-6 border-t border-gray-100 pt-5 dark:border-gray-700">
+                  <h3 className="text-sm font-bold text-gray-900 dark:text-white">自定义主题色</h3>
+                  <p className="mt-1 text-xs leading-relaxed text-gray-500 dark:text-gray-400">任何颜色都可以，选中立即生效并保存在本机；点回上面的预设主题会恢复它自带的主色。</p>
+                  <div className="mt-3 flex flex-wrap items-center gap-3">
+                    <input
+                      type="color"
+                      value={customColor || '#2563eb'}
+                      onChange={event => setCustomColor(event.target.value)}
+                      aria-label="选择主题色"
+                      className="h-10 w-14 cursor-pointer rounded-lg border border-gray-200 bg-white p-1 dark:border-gray-700 dark:bg-gray-800"
+                    />
+                    <input
+                      type="text"
+                      value={hexInput}
+                      onChange={event => applyHex(event.target.value)}
+                      placeholder="#2563eb"
+                      aria-label="主题色十六进制值"
+                      className="w-32 rounded-xl border border-gray-200 bg-gray-50 px-3 py-2 text-sm text-gray-900 outline-none transition-all focus:border-primary/40 focus:bg-white focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    />
+                    {customColor && (
+                      <button
+                        type="button"
+                        onClick={() => setCustomColor(null)}
+                        className="rounded-xl border border-gray-200 px-3 py-2 text-sm font-medium text-gray-600 transition-colors hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-gray-800"
+                      >
+                        恢复默认
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="mt-6 flex flex-col gap-3 border-t border-gray-100 pt-5 dark:border-gray-700 sm:flex-row sm:items-center sm:justify-between">

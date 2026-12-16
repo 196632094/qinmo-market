@@ -1,4 +1,4 @@
-import React, { createContext, ReactNode, useContext, useEffect, useRef, useState } from 'react';
+import React, { createContext, ReactNode, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AnimatePresence, motion } from 'framer-motion';
 import { Download, KeyRound, X } from 'lucide-react';
@@ -146,11 +146,22 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
     }
   };
 
+  const submittingRef = useRef(false);
+  submittingRef.current = submitting;
+  const downloadRef = useRef(download);
+  downloadRef.current = download;
+  const contextValue = useMemo(() => ({ download: (request: DownloadRequest) => downloadRef.current(request) }), []);
+
   useEffect(() => {
     if (!dialogOpen) return;
     const previousOverflow = document.body.style.overflow;
     const onKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') closeDialog();
+      if (event.key === 'Escape' && !submittingRef.current) {
+        setDialogOpen(false);
+        setPassword('');
+        setError('');
+        pendingRef.current = null;
+      }
     };
     document.body.style.overflow = 'hidden';
     window.addEventListener('keydown', onKeyDown);
@@ -158,10 +169,10 @@ export const DownloadProvider: React.FC<{ children: ReactNode }> = ({ children }
       document.body.style.overflow = previousOverflow;
       window.removeEventListener('keydown', onKeyDown);
     };
-  });
+  }, [dialogOpen]);
 
   return (
-    <DownloadContext.Provider value={{ download }}>
+    <DownloadContext.Provider value={contextValue}>
       {children}
       {createPortal(
         <AnimatePresence>

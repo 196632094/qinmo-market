@@ -1,4 +1,4 @@
-import { Smartphone, Tablet, Monitor, Laptop, Terminal, type LucideIcon } from 'lucide-react';
+import { Smartphone, Tablet, Monitor, Laptop, Terminal, Server, type LucideIcon } from 'lucide-react';
 import type { Platform } from '../types';
 
 export const PLATFORM_OPTIONS: { value: Platform; label: string; short: string; tiny: string }[] = [
@@ -8,6 +8,7 @@ export const PLATFORM_OPTIONS: { value: Platform; label: string; short: string; 
   { value: 'macOS', label: 'macOS 苹果电脑', short: 'macOS', tiny: 'Mac' },
   { value: 'Linux', label: 'Linux', short: 'Linux', tiny: 'Linux' },
   { value: 'PC', label: 'PC 通用', short: 'PC', tiny: 'PC' },
+  { value: 'fnOS', label: '飞牛 fnOS（NAS）', short: '飞牛NAS', tiny: 'NAS' },
 ];
 
 // 首页筛选用的系统列表；历史数据里的 PC 会被算进 Windows
@@ -18,6 +19,7 @@ export const PLATFORM_FILTERS: { value: string; label: string }[] = [
   { value: 'Windows', label: 'Windows' },
   { value: 'macOS', label: 'macOS' },
   { value: 'Linux', label: 'Linux' },
+  { value: 'fnOS', label: '飞牛NAS' },
 ];
 
 const EXTENSION_MAP: Record<string, Platform> = {
@@ -26,9 +28,10 @@ const EXTENSION_MAP: Record<string, Platform> = {
   exe: 'Windows', msi: 'Windows', msix: 'Windows',
   dmg: 'macOS', pkg: 'macOS',
   deb: 'Linux', rpm: 'Linux', appimage: 'Linux', snap: 'Linux', flatpak: 'Linux',
+  fpk: 'fnOS',
 };
 
-export const PACKAGE_ACCEPT = '.apk,.xapk,.apks,.ipa,.exe,.msi,.msix,.dmg,.pkg,.deb,.rpm,.appimage,.snap,.flatpak,.zip,.7z,.rar,.tar.gz';
+export const PACKAGE_ACCEPT = '.apk,.xapk,.apks,.ipa,.exe,.msi,.msix,.dmg,.pkg,.deb,.rpm,.appimage,.snap,.flatpak,.fpk,.zip,.7z,.rar,.tar.gz';
 
 // 按文件名识别系统；识别不出的压缩包按通用 PC 处理
 export const detectPlatformFromName = (fileName: string): Platform => {
@@ -49,6 +52,7 @@ export const normalizePlatform = (value?: string) => {
   if (key === 'windows' || key === 'win' || key === 'pc') return 'Windows';
   if (key === 'macos' || key === 'mac' || key === 'osx') return 'macOS';
   if (key === 'linux') return 'Linux';
+  if (key === 'fnos' || key === 'nas' || key === 'feiniu') return 'fnOS';
   return '';
 };
 
@@ -59,6 +63,7 @@ export const platformIcon = (value?: string): LucideIcon => {
     case 'Windows': return Monitor;
     case 'macOS': return Laptop;
     case 'Linux': return Terminal;
+    case 'fnOS': return Server;
     default: return Monitor;
   }
 };

@@ -68,7 +68,7 @@ for arch in x86 arm; do
 
     mkdir -p app/server app/runtime
     cp -R "$dist" app/dist
-    cp "$repo/server/index.js" "$repo/server/package.json" app/server/
+    cp "$repo/server/index.js" "$repo/server/pe.js" "$repo/server/package.json" app/server/
     cp -a "$stage/dependencies/node_modules" app/server/
     install -m 755 "$stage/node-$node_version-linux-$node_arch/bin/node" app/runtime/node
     cp "$stage/node-$node_version-linux-$node_arch/LICENSE" app/runtime/LICENSE

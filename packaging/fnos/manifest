@@ -1,5 +1,5 @@
 appname=com.qinmo.market
-version=1.0.8
+version=1.0.9
 display_name=沁沫市场
 desc=在 NAS 上自建应用资源目录，管理安装包、历史版本、投稿与下载权限。
 platform=x86
@@ -12,3 +12,4 @@ distributor_url=https://github.com/196632094/qinmo-market
 desktop_uidir=ui
 desktop_applaunchname=com.qinmo.market.Application
 checkport=false
+changelog=1.支持通过链接、二维码或海报分享单个应用或整个站点。海报可自定义背景和样式，后台可查看访问统计、停用分享链接。　2.新增草稿箱和文件夹自动入库。新安装包可先存为草稿，确认后批量发布，也可直接发布。重复安装包会自动跳过。　3.支持解析 APK、IPA、EXE 和 FPK 等安装包，自动补全可识别的应用名称、版本和图标。　4.新增二级、三级分类。选择上级分类时，也能看到子分类中的应用。　5.支持按 Android、iOS、Windows、macOS、Linux 和飞牛 fnOS 筛选应用。　6.支持自定义主题色、站点名称、图标和背景。首页可选择分页或滚动加载，也可关闭轮播图。　7.提供 6 种应用打开与关闭动画，电脑和手机可分别设置。　8.优化页面切换、列表滚动和筛选菜单，修复多处显示与操作问题。　9.加强登录保护和上传校验，新增登录失败日志，便于排查异常访问。

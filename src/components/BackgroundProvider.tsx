@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useState, useEffect, ReactNode } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState, useEffect, ReactNode } from 'react';
 import axios from 'axios';
 import { getApiUrl } from '../utils/api';
 import { motion, AnimatePresence } from 'framer-motion';
@@ -107,7 +107,8 @@ export const BackgroundProvider: React.FC<{ children: ReactNode }> = ({ children
         };
     }, [detailBackground]);
 
-    const refreshBackground = () => setRefreshKey(previous => previous + 1);
+    const refreshBackground = useCallback(() => setRefreshKey(previous => previous + 1), []);
+    const contextValue = useMemo(() => ({ enableApiBackground, detailBackgroundUrl, refreshBackground }), [enableApiBackground, detailBackgroundUrl, refreshBackground]);
     const handleImageError = async () => {
         setLoaded(false);
         if (apiBackgroundUrl === FALLBACK_BACKGROUND) return;
@@ -130,7 +131,7 @@ export const BackgroundProvider: React.FC<{ children: ReactNode }> = ({ children
     };
 
     return (
-        <BackgroundContext.Provider value={{ enableApiBackground, detailBackgroundUrl, refreshBackground }}>
+        <BackgroundContext.Provider value={contextValue}>
             <AnimatePresence>
                 {enableApiBackground && (
                     <motion.div

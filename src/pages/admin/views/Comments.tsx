@@ -4,6 +4,7 @@ import { Comment } from '../../../types';
 import { Search, Trash2, Reply } from 'lucide-react';
 import { motion } from 'framer-motion';
 import Pagination from '../../../components/Pagination';
+import SelectPicker from '../../../components/SelectPicker';
 
 const Comments: React.FC = () => {
   const { comments, deleteComment, replyComment } = useAdmin();
@@ -80,22 +81,20 @@ const Comments: React.FC = () => {
             />
           </div>
           
-          <div className="relative w-48">
-            <select
+          <div className="w-full sm:w-52">
+            <SelectPicker
+              ariaLabel="按应用筛选评论"
               value={selectedApp}
-              onChange={(e) => { setSelectedApp(e.target.value); setCurrentPage(1); }}
-              className="w-full px-4 py-2 bg-gray-50 dark:bg-gray-700 border border-gray-200 dark:border-gray-600 rounded-xl text-sm focus:outline-none focus:ring-2 focus:ring-primary/50 transition-all appearance-none cursor-pointer"
-            >
-              <option value="all">所有应用 ({comments.length})</option>
-              {uniqueApps.map(app => (
-                <option key={app} value={app as string}>
-                  {app} ({comments.filter(c => c.appName === app).length})
-                </option>
-              ))}
-            </select>
-            <div className="absolute right-3 top-2.5 pointer-events-none text-gray-400">
-              <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7"></path></svg>
-            </div>
+              onChange={value => { setSelectedApp(value); setCurrentPage(1); }}
+              className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-800 transition-all focus:border-primary/50 focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+              options={[
+                { value: 'all', label: `所有应用 (${comments.length})` },
+                ...uniqueApps.map(app => ({
+                  value: app as string,
+                  label: `${app} (${comments.filter(c => c.appName === app).length})`,
+                })),
+              ]}
+            />
           </div>
         </div>
         

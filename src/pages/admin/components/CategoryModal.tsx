@@ -7,6 +7,7 @@ import { useAdmin } from '../context/AdminContext';
 import { getApiUrl } from '../../../utils/api';
 import { buildCategoryTree, CategoryNode, flattenCategoryTree } from '../../../utils/categories';
 import { motion, AnimatePresence } from 'framer-motion';
+import CategoryPicker from '../../../components/CategoryPicker';
 
 interface CategoryModalProps {
   isOpen: boolean;
@@ -110,18 +111,15 @@ const CategoryModal: React.FC<CategoryModalProps> = ({ isOpen, onClose, initialD
 
                 <div>
                   <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">上级分类</label>
-                  <select
-                    value={parentId ?? ''}
-                    onChange={e => setParentId(e.target.value === '' ? null : Number(e.target.value))}
-                    className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
-                  >
-                    <option value="">无（顶级分类）</option>
-                    {parentOptions.map(category => (
-                      <option key={category.id} value={category.id}>
-                        {category.depth > 0 ? `${'　'.repeat(category.depth)}└ ${category.name}` : category.name}
-                      </option>
-                    ))}
-                  </select>
+                  <CategoryPicker
+                    ariaLabel="上级分类"
+                    valueField="id"
+                    value={parentId === null || parentId === undefined ? '' : String(parentId)}
+                    onChange={value => setParentId(value === '' ? null : Number(value))}
+                    className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-800 transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                    categories={parentOptions}
+                    leadingOptions={[{ value: '', label: '无（顶级分类）' }]}
+                  />
                   <p className="mt-1 text-xs text-gray-500">最多支持三级分类，例如：操作系统 → Windows / 苹果 / 安卓</p>
                 </div>
                 

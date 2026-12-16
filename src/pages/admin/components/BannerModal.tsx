@@ -6,6 +6,7 @@ import axios from 'axios';
 import { useAdmin } from '../context/AdminContext';
 import { getApiUrl, getAssetUrl } from '../../../utils/api';
 import { motion, AnimatePresence } from 'framer-motion';
+import SelectPicker from '../../../components/SelectPicker';
 
 interface BannerModalProps {
   isOpen: boolean;
@@ -145,15 +146,17 @@ const BannerModal: React.FC<BannerModalProps> = ({ isOpen, onClose, initialData 
 
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">跳转类型</label>
-                      <select 
-                        value={formData.actionType}
-                        onChange={e => setFormData({...formData, actionType: e.target.value as any})}
-                        className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
-                      >
-                        <option value="none">无跳转</option>
-                        <option value="link">网页链接</option>
-                        <option value="app">应用详情 (ID)</option>
-                      </select>
+                      <SelectPicker
+                        ariaLabel="跳转类型"
+                        value={formData.actionType || 'none'}
+                        onChange={value => setFormData({ ...formData, actionType: value as any })}
+                        className="w-full rounded-xl border border-gray-200 bg-gray-50 px-4 py-2 text-sm text-gray-800 transition-colors focus:border-primary focus:outline-none focus:ring-4 focus:ring-primary/10 dark:border-gray-600 dark:bg-gray-700 dark:text-white"
+                        options={[
+                          { value: 'none', label: '无跳转' },
+                          { value: 'link', label: '网页链接' },
+                          { value: 'app', label: '应用详情 (ID)' },
+                        ]}
+                      />
                     </div>
 
                     {formData.actionType !== 'none' && (

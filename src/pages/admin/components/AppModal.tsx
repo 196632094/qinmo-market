@@ -28,7 +28,7 @@ const API_URL = getApiUrl();
 const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submissionId, draftId, categories, onSaved }) => {
   const { getAuthHeader, fetchApps, refreshSubmissions } = useAdmin();
   const [formData, setFormData] = useState<Partial<AppData>>({
-    name: '', description: '', category: 'Game', size: '', version: '', developer: '', 
+    name: '', description: '', category: '应用', size: '', version: '', developer: '', 
     icon: '', screenshots: [], isPinned: false, sortOrder: 0, platform: 'Android', isVisible: true
   });
   
@@ -48,6 +48,26 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
   const apkInputRef = useRef<HTMLInputElement>(null);
   const screenshotsInputRef = useRef<HTMLInputElement>(null);
 
+  // 记录哪些字段是解析安装包自动填的：换一个安装包时这些字段要跟着换，
+  // 管理员自己写过或手动传过图标的字段则不动
+  type AutoField = 'name' | 'version' | 'packageName' | 'icon';
+  const autoFilled = useRef<Partial<Record<AutoField, string>>>({});
+  const formRef = useRef(formData);
+  formRef.current = formData;
+  const markAuto = (patch: Partial<Record<AutoField, string>>) => {
+    autoFilled.current = { ...autoFilled.current, ...patch };
+  };
+  const clearAuto = (key: AutoField) => {
+    if (key in autoFilled.current) {
+      const next = { ...autoFilled.current };
+      delete next[key];
+      autoFilled.current = next;
+    }
+  };
+  // 空字段、或者当前值就是上一次解析自动填的（管理员没改过）→ 可以用新解析结果覆盖
+  const canAutoFill = (key: AutoField, current?: string) =>
+    !String(current ?? '').trim() || autoFilled.current[key] === current;
+
   useEffect(() => {
     if (initialData) {
       setFormData(initialData);
@@ -61,7 +81,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       }
     } else {
       setFormData({
-        name: '', description: '', category: categories[0]?.name || 'Game', size: '', version: '', developer: '', 
+        name: '', description: '', category: categories[0]?.name || '应用', size: '', version: '', developer: '', 
         icon: '', screenshots: [], isPinned: false, sortOrder: 0, platform: 'Android', isVisible: true
       });
       setDownloadSource('upload');
@@ -71,6 +91,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     setScreenshotFiles([]);
     setApkFile(null);
     setUploadedPackage(null);
+    autoFilled.current = {};
     setUploadStatus('');
     setIsUploading(false);
     setError('');
@@ -95,7 +116,11 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     // 先把文件取出来：清空 input.value 会让 e.target.files 变空，延后执行的 state 更新就拿不到文件
     const picked = e.target.files ? Array.from(e.target.files) : [];
     if (picked.length > 0) {
-      if (type === 'icon') setIconFile(picked[0]);
+      if (type === 'icon') {
+        setIconFile(picked[0]);
+        // 手动选了图标，之后解析出来的图标不再覆盖
+        clearAuto('icon');
+      }
       else if (type === 'apk') {
           const file = picked[0];
           setApkFile(file);
@@ -115,7 +140,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     const data = new FormData();
     data.append('file', file);
     // Append metadata for folder organization
-    data.append('category', formData.category || 'Uncategorized');
+    data.append('category', formData.category || '应用');
     data.append('appName', formData.name || 'Unnamed');
 
     const res = await axios.post(`${API_URL}/upload`, data, {
@@ -125,13 +150,40 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     return res.data;
   };
 
-  const toUploadedPackage = (file: File, data: { url: string; size?: string; platform?: string; apkInfo?: ApkInfo | null }): UploadedPackage => ({
+  const toUploadedPackage = (file: File, data: { url: string; size?: string; platform?: string; apkInfo?: (ApkInfo & { platform?: string }) | null }): UploadedPackage => ({
     file,
     url: data.url,
     size: data.apkInfo?.size || data.size || `${(file.size / 1024 / 1024).toFixed(1)} MB`,
-    platform: (data.platform || detectPlatformFromName(file.name)) as Platform,
+    // 解析出来的平台最准，其次是服务端按扩展名判断的，最后才自己按文件名猜
+    platform: (data.apkInfo?.platform || data.platform || detectPlatformFromName(file.name)) as Platform,
     apkInfo: data.apkInfo || null
   });
+
+  // 同一个安装包只上传一次：选中时已经传过（或还在传）就直接复用，
+  // 保存时不会因为状态丢失再传一遍，连点也不会并发传两次
+  const packageUploads = useRef(new Map<string, Promise<UploadedPackage>>());
+  const uploadPackage = (file: File) => {
+    const key = `${file.name}|${file.size}|${file.lastModified}`;
+    const cached = packageUploads.current.get(key);
+    if (cached) return cached;
+
+    const task = (async () => {
+      const data = new FormData();
+      data.append('file', file);
+      data.append('category', formData.category || '应用');
+      data.append('appName', formData.name || file.name.replace(/\.[^.]+$/, ''));
+      const res = await axios.post(`${API_URL}/upload`, data, {
+        ...getAuthHeader(),
+        headers: { ...getAuthHeader().headers, 'Content-Type': 'multipart/form-data' }
+      });
+      return toUploadedPackage(file, res.data);
+    })();
+
+    packageUploads.current.set(key, task);
+    // 失败的不缓存，留给用户重试
+    task.catch(() => packageUploads.current.delete(key));
+    return task;
+  };
 
   // 选中安装包后立即上传并解析：图标、版本、大小、包名自动填入，解析不出的部分留给手动补
   const handleApkUpload = async (file: File) => {
@@ -140,34 +192,39 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       setError('');
       
       try {
-          const data = new FormData();
-          data.append('file', file);
-          data.append('category', formData.category || 'Uncategorized');
-          data.append('appName', formData.name || file.name.replace(/\.[^.]+$/, ''));
-
-          const res = await axios.post(`${API_URL}/upload`, data, {
-            ...getAuthHeader(),
-            headers: { ...getAuthHeader().headers, 'Content-Type': 'multipart/form-data' }
-          });
-          
-          const uploaded = toUploadedPackage(file, res.data);
+          const uploaded = await uploadPackage(file);
           setUploadedPackage(uploaded);
 
           const info = uploaded.apkInfo;
-          setFormData(prev => {
-              const updates: Partial<AppData> = {
-                  downloadUrl: uploaded.url,
-                  size: uploaded.size,
-                  // 按安装包类型自动标记系统，管理员之后仍可手动改
-                  platform: uploaded.platform
-              };
-              if (info?.versionName) updates.version = info.versionName;
-              if (info?.packageName) updates.packageName = info.packageName;
-              if (info?.iconUrl) updates.icon = info.iconUrl;
-              // 名称只在还没填的时候用解析结果，避免覆盖已经写好的内容
-              if (info?.label && !prev.name?.trim()) updates.name = info.label;
-              return { ...prev, ...updates };
-          });
+          const current = formRef.current;
+          // 下载地址、大小、系统永远跟着这次上传的安装包走；
+          // 名称、版本、包名、图标：空的填上，上一次解析自动填的也换成新的，管理员自己写的/传的不动
+          const updates: Partial<AppData> = {
+              downloadUrl: uploaded.url,
+              size: uploaded.size,
+              // 按安装包类型自动标记系统，管理员之后仍可手动改
+              platform: uploaded.platform
+          };
+          const autoPatch: Partial<Record<AutoField, string>> = {};
+          if (info?.versionName && canAutoFill('version', current.version)) {
+              updates.version = info.versionName;
+              autoPatch.version = info.versionName;
+          }
+          if (info?.packageName && canAutoFill('packageName', current.packageName)) {
+              updates.packageName = info.packageName;
+              autoPatch.packageName = info.packageName;
+          }
+          // 手动选了图标文件时不用解析出来的图标
+          if (info?.iconUrl && !iconFile && canAutoFill('icon', current.icon)) {
+              updates.icon = info.iconUrl;
+              autoPatch.icon = info.iconUrl;
+          }
+          if (info?.label && canAutoFill('name', current.name)) {
+              updates.name = info.label;
+              autoPatch.name = info.label;
+          }
+          markAuto(autoPatch);
+          setFormData(prev => ({ ...prev, ...updates }));
 
           setUploadStatus(info && (info.label || info.versionName || info.iconUrl)
             ? '安装包解析完成'
@@ -194,24 +251,31 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     if (iconFile) {
       setUploadStatus(`正在上传图标: ${iconFile.name}...`);
       iconUrl = (await uploadFile(iconFile)).url;
+      // 传完就落进表单，保存失败后重试不会再传一遍；手动传的不算自动填
+      setIconFile(null);
+      clearAuto('icon');
+      setFormData(prev => ({ ...prev, icon: iconUrl }));
     }
 
     // 2. Upload APK or Use External URL
     let platform = formData.platform;
     if (downloadSource === 'upload' && apkFile) {
-      // 选中时已经传过的安装包不重复上传
-      let uploaded = uploadedPackage?.file === apkFile ? uploadedPackage : null;
-      if (!uploaded) {
-        setUploadStatus(`正在上传安装包: ${apkFile.name}... (可能需要较长时间)`);
-        uploaded = toUploadedPackage(apkFile, await uploadFile(apkFile));
-        setUploadedPackage(uploaded);
-        platform = uploaded.platform;
-      }
+      // 选中时已经传过（或正在传）的安装包直接复用，绝不传第二次
+      setUploadStatus(`正在确认安装包: ${apkFile.name}...`);
+      const uploaded = await uploadPackage(apkFile);
+      setUploadedPackage(uploaded);
+      platform = uploaded.platform;
       downloadUrl = uploaded.url;
       size = uploaded.size;
-      if (uploaded.apkInfo?.versionName) version = uploaded.apkInfo.versionName;
-      // Auto-fill icon from APK if not manually provided
-      if (uploaded.apkInfo?.iconUrl && !iconFile) iconUrl = uploaded.apkInfo.iconUrl;
+      // 版本和图标：空的补上，上一次解析自动填的也换成新的，管理员自己写的不动
+      if (uploaded.apkInfo?.versionName && canAutoFill('version', version)) {
+        version = uploaded.apkInfo.versionName;
+        markAuto({ version });
+      }
+      if (uploaded.apkInfo?.iconUrl && canAutoFill('icon', iconUrl)) {
+        iconUrl = uploaded.apkInfo.iconUrl;
+        markAuto({ icon: iconUrl });
+      }
     } else if (downloadSource === 'url') {
       downloadUrl = externalUrl.trim();
     }
@@ -221,6 +285,11 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       const file = screenshotFiles[i];
       setUploadStatus(`正在上传截图 (${i + 1}/${screenshotFiles.length}): ${file.name}...`);
       screenshots.push((await uploadFile(file)).url);
+    }
+    if (screenshotFiles.length > 0) {
+      // 同理：截图传完就写回表单并清空待传列表
+      setScreenshotFiles([]);
+      setFormData(prev => ({ ...prev, screenshots }));
     }
 
     return { iconUrl, downloadUrl, size, version, platform, screenshots };
@@ -236,8 +305,13 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
     screenshots: uploaded.screenshots
   });
 
+  // 按钮禁用要等下一次渲染才生效，连点两下仍会进两次，这里直接挡掉第二次
+  const submitting = useRef(false);
+
   const handleSubmit = async (e: React.SyntheticEvent) => {
     e.preventDefault();
+    if (submitting.current) return;
+    submitting.current = true;
     setIsUploading(true);
     setError('');
 
@@ -272,12 +346,15 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       console.error(err);
       setError(axios.isAxiosError(err) ? err.response?.data?.message || '上传或保存失败，请重试' : '上传或保存失败，请重试');
     } finally {
+      submitting.current = false;
       setIsUploading(false);
       setUploadStatus('');
     }
   };
 
   const handleSaveDraft = async () => {
+    if (submitting.current) return;
+    submitting.current = true;
     setIsUploading(true);
     setError('');
 
@@ -294,6 +371,7 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
       console.error(err);
       setError(axios.isAxiosError(err) ? err.response?.data?.message || '保存草稿失败，请重试' : '保存草稿失败，请重试');
     } finally {
+      submitting.current = false;
       setIsUploading(false);
       setUploadStatus('');
     }
@@ -336,12 +414,12 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                   {/* Left Column */}
                   <div className="space-y-4">
                     <div>
-                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">应用名称</label>
+                      <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">应用名称 <span className="text-red-500">*</span></label>
                       <input 
                         required 
                         type="text" 
                         value={formData.name} 
-                        onChange={e => setFormData(prev => ({ ...prev, name: e.target.value }))}
+                        onChange={e => { clearAuto('name'); setFormData(prev => ({ ...prev, name: e.target.value })); }}
                         className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                       />
                     </div>
@@ -371,10 +449,9 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                        <div>
                           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">版本号</label>
                           <input 
-                            required
                             type="text" 
                             value={formData.version} 
-                            onChange={e => setFormData(prev => ({ ...prev, version: e.target.value }))}
+                            onChange={e => { clearAuto('version'); setFormData(prev => ({ ...prev, version: e.target.value })); }}
                             className="w-full px-4 py-2 rounded-xl border border-gray-200 dark:border-gray-600 bg-gray-50 dark:bg-gray-700 focus:outline-none focus:border-primary transition-colors"
                             placeholder="v1.0.0"
                           />
@@ -382,7 +459,6 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                        <div>
                           <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">大小</label>
                           <input 
-                            required
                             type="text" 
                             value={formData.size} 
                             onChange={e => setFormData(prev => ({ ...prev, size: e.target.value }))}
@@ -405,7 +481,6 @@ const AppModal: React.FC<AppModalProps> = ({ isOpen, onClose, initialData, submi
                     <div>
                       <label className="block text-sm font-medium text-gray-700 dark:text-gray-300 mb-1">简介</label>
                       <textarea 
-                        required
                         rows={4}
                         value={formData.description} 
                         onChange={e => setFormData(prev => ({ ...prev, description: e.target.value }))}

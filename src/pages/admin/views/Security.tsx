@@ -1,8 +1,9 @@
 import { useEffect, useState, type FormEvent } from 'react';
-import { Save } from 'lucide-react';
+import { KeyRound, Save, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { motion } from 'framer-motion';
 import axios from 'axios';
 import AccessSecurityFields, { emptyAccessSecurity, securityInputClass } from '../../../components/AccessSecurityFields';
+import LoginFailureLog from '../components/LoginFailureLog';
 import { appPath, getApiUrl } from '../../../utils/api';
 import { useAdmin } from '../context/AdminContext';
 
@@ -15,7 +16,14 @@ interface SavedSecurity {
   siteAccessVersion: string;
 }
 
-export default function Security() {
+type Tab = 'config' | 'log';
+
+const TABS: { value: Tab; label: string; icon: typeof ShieldCheck }[] = [
+  { value: 'config', label: '访问安全', icon: ShieldCheck },
+  { value: 'log', label: '登录失败日志', icon: ShieldAlert },
+];
+
+function SecurityConfig() {
   const { getAuthHeader } = useAdmin();
   const [draft, setDraft] = useState(emptyAccessSecurity);
   const [saved, setSaved] = useState<SavedSecurity | null>(null);
@@ -88,5 +96,40 @@ export default function Security() {
         <Save className="h-4 w-4" />{saving ? '正在核验并保存' : '保存安全设置'}
       </button>
     </motion.form>
+  );
+}
+
+export default function Security() {
+  const [tab, setTab] = useState<Tab>('config');
+
+  return (
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="flex items-center gap-2 text-xl font-bold text-gray-900 dark:text-white sm:text-2xl">
+            <KeyRound className="h-5 w-5 text-primary" />安全中心
+          </h1>
+          <p className="mt-1 text-xs text-gray-500 dark:text-gray-400">管理站点访问密码、后台入口，并审计所有登录失败尝试。</p>
+        </div>
+      </div>
+
+      <div className="inline-flex flex-wrap gap-1 rounded-xl border border-gray-100 bg-white p-1 shadow-soft dark:border-gray-700 dark:bg-gray-800">
+        {TABS.map(item => {
+          const Icon = item.icon;
+          return (
+            <button key={item.value} type="button" onClick={() => setTab(item.value)}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-2 text-sm font-medium transition ${tab === item.value
+                ? 'bg-primary text-white shadow-soft'
+                : 'text-gray-600 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-gray-700'}`}>
+              <Icon className="h-4 w-4" />{item.label}
+            </button>
+          );
+        })}
+      </div>
+
+      <motion.div key={tab} initial={{ opacity: 0, y: 8 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.22, ease: [0.22, 1, 0.36, 1] }}>
+        {tab === 'config' ? <SecurityConfig /> : <LoginFailureLog />}
+      </motion.div>
+    </div>
   );
 }

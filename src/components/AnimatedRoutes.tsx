@@ -25,6 +25,16 @@ interface HomeStageProps {
 // 经典动画用原来的 CSS 变量驱动；其他预设用 framer-motion，和详情页同一条曲线
 const HomeStage = ({ stageRef, preset, isHome, isAppRoute, hidden }: HomeStageProps) => {
   const reduceMotion = useReducedMotion();
+  // 动画播完后撤掉 filter：filter 常驻会让 Safari 把整页留在模糊合成层里
+  const [settled, setSettled] = useState(false);
+  useEffect(() => {
+    if (!isHome) {
+      setSettled(false);
+      return;
+    }
+    const timer = window.setTimeout(() => setSettled(true), preset.duration * 1000 + 120);
+    return () => window.clearTimeout(timer);
+  }, [isHome, preset.duration]);
 
   if (preset.classic) {
     const still = reduceMotion || isHome;
@@ -32,6 +42,7 @@ const HomeStage = ({ stageRef, preset, isHome, isAppRoute, hidden }: HomeStagePr
       <div
         ref={stageRef}
         data-launch-background
+        data-home-hidden={isHome ? 'false' : 'true'}
         className="home-route-stage"
         style={{
           opacity: isHome ? 1 : 0,
@@ -53,6 +64,8 @@ const HomeStage = ({ stageRef, preset, isHome, isAppRoute, hidden }: HomeStagePr
     <motion.div
       ref={stageRef}
       className="home-route-stage"
+      data-home-hidden={isHome ? 'false' : 'true'}
+      data-page-settled={isHome && settled ? 'true' : 'false'}
       initial={false}
       animate={stageTarget}
       transition={reduceMotion ? { duration: 0.01 } : { duration: preset.duration, ease: preset.ease }}
@@ -77,6 +90,16 @@ const AnimatedRoutes = () => {
   const home = useRef<HTMLDivElement>(null);
   const initialLocationKey = useRef(location.key);
   const enteredLocation = useRef(location);
+  // 浏览器后退会回到同一个 location.key，如果它还在退出动画中，React 会把"正在退出的旧页面"
+  // 和"重新进来的新页面"当成同一个节点复用，结果就是返回时没有进入动画、甚至点不动。
+  // 所以每次路由变化都换一个全新的 key，让返回时一定是一个新实例。
+  const navSeq = useRef(0);
+  const lastLocationKey = useRef(location.key);
+  if (lastLocationKey.current !== location.key) {
+    lastLocationKey.current = location.key;
+    navSeq.current += 1;
+  }
+  const presenceKey = `${location.key}-${navSeq.current}`;
   const relatedSource: RelatedAppSource | undefined = location.state?.relatedSource;
   const returningToDetail = enteredLocation.current.state?.relatedSource?.pageKey === location.key;
   // 首页被完全盖住后隐藏，省掉被遮住的整页渲染；回到首页时立刻恢复
@@ -107,6 +130,9 @@ const AnimatedRoutes = () => {
   const stageHidden = reduceMotion ? !isHome : covered && !isHome;
   const presenceData = isClassic ? { pageKey: location.key, isHome, relatedSource } : { isAppRoute };
   const initialPage = returningToDetail || location.key === initialLocationKey.current;
+  // 从「猜你喜欢」进到下一个应用再退回来时，这个页面其实一直都在（只是被挤到 stage 位置），
+  // 所以新实例应该从 stage 位置滑回来，而不是从右侧重新推入，也不能直接瞬移到位
+  const returningStage = returningToDetail && !isClassic ? preset.stage : undefined;
 
   return (
     <>
@@ -141,7 +167,7 @@ const AnimatedRoutes = () => {
               </Routes>
             </ClassicRouteTransition>
           ) : (
-            <AppRouteTransition key={location.pathname} pageKey={location.key} initialPage={initialPage}>
+            <AppRouteTransition key={presenceKey} pageKey={location.key} initialPage={initialPage} returningStage={returningStage}>
               <Routes location={location}>
                 <Route path="/app/:id" element={<AppDetail />} />
               </Routes>
@@ -149,33 +175,30 @@ const AnimatedRoutes = () => {
           )
         ) : isAdmin && (
           <motion.div
-            key={location.pathname}
-            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.965, filter: 'blur(14px)' }}
+            key={presenceKey}
+            initial={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.965 }}
             animate={{
               opacity: 1,
               scale: 1,
-              filter: 'blur(0px)',
               transition: reduceMotion ? { duration: 0.01 } : {
                 scale: { type: 'spring', stiffness: 330, damping: 28, mass: 0.9 },
                 opacity: { duration: 0.2, ease: easeOutCubic },
-                filter: { duration: 0.28, ease: easeOutCubic },
               },
             }}
             exit={reduceMotion ? { opacity: 0, transition: { duration: 0.01 } } : {
               opacity: 0,
               scale: 0.975,
-              filter: 'blur(10px)',
               transition: {
                 scale: { type: 'spring', stiffness: 340, damping: 30 },
                 opacity: { duration: 0.18, ease: 'easeIn' },
-                filter: { duration: 0.2 },
               },
             }}
             style={{
               transformOrigin: 'center center',
-              willChange: reduceMotion ? 'auto' : 'transform, opacity, filter',
+              willChange: reduceMotion ? 'auto' : 'transform, opacity',
             }}
-            className={`fixed inset-0 z-40 overflow-y-auto overscroll-contain ${enableApiBackground ? 'bg-transparent' : 'app-shell'}`}
+            // 这里不能再滚动：后台自己内部有滚动区，外层一旦能滚，底部导航和抽屉（fixed）就会把它撑出滚动条
+            className={`fixed inset-0 z-40 overflow-hidden ${enableApiBackground ? 'bg-transparent' : 'app-shell'}`}
           >
             <Suspense fallback={
               <div className="app-shell flex min-h-[100svh] items-center justify-center" role="status">

@@ -7,8 +7,8 @@ import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { ChevronLeft, ChevronRight, ChevronDown, Megaphone, Upload, Search, Monitor, Settings, Info, Moon, Sun, PanelLeftClose, PanelLeftOpen, SlidersHorizontal } from 'lucide-react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { getApiUrl, getAssetUrl } from '../utils/api';
-import { SITE_ICON, SITE_NAME } from '../utils/siteBrand';
-import { AppCardSkeleton } from '../components/Skeleton';
+import { SITE_ICON, SITE_NAME, INITIAL_SITE_TITLE, INITIAL_SITE_LOGO } from '../utils/siteBrand';
+import { AppCardSkeleton, Skeleton } from '../components/Skeleton';
 import { PageTransition } from '../components/PageTransition';
 import SubmissionModal from '../components/SubmissionModal';
 import FilterModal from '../components/FilterModal';
@@ -21,9 +21,10 @@ import { buildCategoryTree, categoryAncestors, type CategoryNode } from '../util
 
 const SIDEBAR_COLLAPSED_KEY = 'xun_sidebar_collapsed';
 const easeOut = [0.22, 1, 0.36, 1] as const;
-// 侧边栏收放时文字只做透明度过渡，配合宽度动画，不位移不闪现
+// 侧边栏收放时文字只做透明度过渡，配合宽度动画，不位移不闪现；
+// 收起后文字直接不占位，否则图标会被挤到左边、右边留一大块空白
 const labelClass = (collapsed: boolean) =>
-  `whitespace-nowrap transition-opacity duration-200 ${collapsed ? 'opacity-0' : 'opacity-100'}`;
+  `whitespace-nowrap transition-opacity duration-200 ${collapsed ? 'hidden' : 'opacity-100'}`;
 
 // 分类标签行：顶级一行，选中的上级分类的子分类再各占一行，最多三级；统一靠左对齐
 const CategoryChipRow: React.FC<{
@@ -78,11 +79,16 @@ const SidebarCategory: React.FC<{
           onClick={() => onSelect(node)}
           aria-pressed={active}
           title={collapsed ? node.name : undefined}
-          style={{ paddingLeft: collapsed ? 16 : 16 + node.depth * 18, paddingRight: collapsed ? 16 : 36 }}
-          className={`relative isolate flex flex-1 items-center gap-3 rounded-xl py-3 text-left font-medium transition-[padding,background-color,color] duration-300 ease-out ${node.depth > 0 ? 'text-sm' : ''} ${active ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
+          style={{ paddingLeft: collapsed ? 0 : 16 + node.depth * 18, paddingRight: collapsed ? 0 : 36 }}
+          className={`relative isolate flex flex-1 items-center gap-3 rounded-xl py-3 text-left font-medium transition-[padding,background-color,color] duration-300 ease-out ${collapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : ''} ${node.depth > 0 ? 'text-sm' : ''} ${active ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
         >
           {active && <motion.span layoutId="desktop-category-active" className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-soft" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
-          <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
+          {collapsed ? (
+            // 收起时用分类名首字代替小圆点，一眼看得出是哪个分类
+            <span className="text-sm font-semibold leading-none">{node.name.trim().charAt(0)}</span>
+          ) : (
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current opacity-60" />
+          )}
           <span className={labelClass(collapsed)}>{node.name}</span>
         </motion.button>
         {hasChildren && (
@@ -145,12 +151,60 @@ const variants = {
 };
 
 const globalAppsCache: { [key: string]: AppData[] } = {};
+// 带搜索词的结果单独标记，只保留最近几条；否则每输入一个字都往缓存和 sessionStorage 里塞一整份列表，
+// 越用 stringify 越大，最后把主线程卡住、存储配额也会爆
+const searchCacheKeys = new Set<string>();
+let appCacheOrder: string[] = [];
+
+function rememberAppsCache(key: string, data: AppData[], isSearch: boolean) {
+  globalAppsCache[key] = data;
+  if (isSearch) searchCacheKeys.add(key);
+  else searchCacheKeys.delete(key);
+  appCacheOrder = appCacheOrder.filter(item => item !== key);
+  appCacheOrder.push(key);
+  let searchKept = 0;
+  let filterKept = 0;
+  for (let i = appCacheOrder.length - 1; i >= 0; i--) {
+    const item = appCacheOrder[i];
+    if (searchCacheKeys.has(item)) {
+      if (searchKept >= 3) {
+        delete globalAppsCache[item];
+        searchCacheKeys.delete(item);
+        appCacheOrder.splice(i, 1);
+        continue;
+      }
+      searchKept += 1;
+    } else {
+      if (filterKept >= 9) {
+        delete globalAppsCache[item];
+        appCacheOrder.splice(i, 1);
+        continue;
+      }
+      filterKept += 1;
+    }
+  }
+}
+
+// 只把非搜索的筛选结果持久化到 sessionStorage，避免搜索词产生的临时缓存被写进去
+function persistAppsCache() {
+  try {
+    const persisted: { [key: string]: AppData[] } = {};
+    for (const key of appCacheOrder) {
+      if (!searchCacheKeys.has(key) && globalAppsCache[key]) persisted[key] = globalAppsCache[key];
+    }
+    sessionStorage.setItem('yysc_apps_cache', JSON.stringify(persisted));
+  } catch (e) {
+    // 存储不可用时保留内存缓存即可
+  }
+}
+
 // 分类标签也用模块级缓存，避免每次返回首页都空白等接口
 let globalCategoriesCache: Category[] = [];
 let globalBannersCache: Banner[] = [];
 let globalBannersLoaded = false;
 let globalNoticesCache: Notice[] = [];
-let globalSettingsCache: SiteSettings = {};
+// 首屏用服务端内联的品牌信息兜底，避免站名 / Logo 先闪默认值；sessionStorage 缓存随后覆盖
+let globalSettingsCache: SiteSettings = { title: INITIAL_SITE_TITLE, logo: INITIAL_SITE_LOGO };
 let globalCurrentPage = 1;
 // 上次的筛选条件，跨组件挂载保留：只有它变了才把页码重置到 1
 let globalPrevFilterKey: string | null = null;
@@ -158,7 +212,11 @@ let globalPrevFilterKey: string | null = null;
 try {
   const savedCache = sessionStorage.getItem('yysc_apps_cache');
   if (savedCache) {
-    Object.assign(globalAppsCache, JSON.parse(savedCache));
+    const parsedCache = JSON.parse(savedCache);
+    if (parsedCache && typeof parsedCache === 'object') {
+      Object.assign(globalAppsCache, parsedCache);
+      appCacheOrder = Object.keys(parsedCache);
+    }
   }
   const savedCats = sessionStorage.getItem('yysc_cats_cache');
   if (savedCats) globalCategoriesCache = JSON.parse(savedCats);
@@ -175,7 +233,21 @@ try {
 
 const Home: React.FC = () => {
   const navigate = useNavigate();
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+
+  // 通过分享链接 / 二维码打开主页时记录访问（按来源区分 link / qr），并清掉地址栏参数
+  useEffect(() => {
+    if (!search) return;
+    const params = new URLSearchParams(search);
+    const code = params.get('share');
+    if (!code) return;
+    const via = params.get('via') === 'qr' ? 'qr' : 'link';
+    axios.post(`${getApiUrl()}/share/${encodeURIComponent(code)}/visit`, { via }).catch(() => {});
+    params.delete('share');
+    params.delete('via');
+    const rest = params.toString();
+    window.history.replaceState(window.history.state, '', `${pathname}${rest ? `?${rest}` : ''}${window.location.hash}`);
+  }, [search, pathname]);
   const adminRoute = useAdminRoute();
   const previousPath = useRef(pathname);
   const [catalogRevision, setCatalogRevision] = useState(0);
@@ -188,18 +260,27 @@ const Home: React.FC = () => {
   const activeSort = filter.sort;
   const setActiveCategory = (name: string) => setFilter({ category: name });
   const [searchTerm, setSearchTerm] = useState('');
+  // 实际发请求用的搜索词：输入时只更新输入框，停顿一下再发请求，避免逐字发请求、逐字重排列表
+  const [appliedSearch, setAppliedSearch] = useState('');
   const [sidebarCollapsed, setSidebarCollapsed] = useState(() => {
     try { return localStorage.getItem(SIDEBAR_COLLAPSED_KEY) === '1'; } catch (e) { return false; }
   });
   // 展开的分类 id；默认全部收起，只有点箭头才展开
   const [expandedCategories, setExpandedCategories] = useState<string[]>([]);
   
+  useEffect(() => {
+    const next = searchTerm.trim();
+    if (next === appliedSearch) return;
+    const timer = window.setTimeout(() => setAppliedSearch(next), 260);
+    return () => window.clearTimeout(timer);
+  }, [searchTerm, appliedSearch]);
+
   // Use cache if available
-  const cacheKey = `${activeCategory}-${searchTerm}-${activePlatform}-${activeSort}`;
+  const cacheKey = `${activeCategory}-${appliedSearch}-${activePlatform}-${activeSort}`;
   const hasCache = !!globalAppsCache[cacheKey];
   
   const [apps, setApps] = useState<AppData[]>(globalAppsCache[cacheKey] || []);
-  const [loadingApps, setLoadingApps] = useState(!hasCache);
+  const [loadingApps, setLoadingApps] = useState(!globalAppsCache[cacheKey]?.length);
   const [isFirstLoad, setIsFirstLoad] = useState(!hasCache);
   const [appsError, setAppsError] = useState(false);
   const [appsRetry, setAppsRetry] = useState(0);
@@ -214,6 +295,8 @@ const Home: React.FC = () => {
 
   const [siteSettings, setSiteSettings] = useState<SiteSettings>(globalSettingsCache);
   
+  const bannersEnabled = siteSettings.showBanners === true;
+
   // Carousel State
   const [[page, direction], setPage] = useState([0, 0]);
   const currentBannerIndex = banners.length > 0 ? ((page % banners.length) + banners.length) % banners.length : 0;
@@ -301,19 +384,6 @@ const Home: React.FC = () => {
       })
       .catch(err => console.error(err));
 
-    // Fetch Banners
-    axios.get(`${API_URL}/banners`)
-      .then(res => {
-        setBanners(res.data);
-        globalBannersCache = res.data;
-        try { sessionStorage.setItem('yysc_banners_cache', JSON.stringify(res.data)); } catch (e) { /* ignore */ }
-      })
-      .catch(err => console.error(err))
-      .finally(() => {
-        globalBannersLoaded = true;
-        setBannersLoaded(true);
-      });
-
     // Fetch Notices
     axios.get(`${API_URL}/notices`)
       .then(res => {
@@ -336,22 +406,26 @@ const Home: React.FC = () => {
   useEffect(() => {
     const params = new URLSearchParams();
     if (activeCategory !== '全部') params.append('category', activeCategory);
-    if (searchTerm) params.append('search', searchTerm);
+    if (appliedSearch) params.append('search', appliedSearch);
     if (activePlatform !== '全部') params.append('platform', activePlatform);
     if (activeSort) params.append('sort', activeSort);
 
     // 记录本次请求是不是因为筛选条件变化触发的
-    const filterKey = `${activeCategory}|${searchTerm}|${activePlatform}|${activeSort}`;
-    if (globalPrevFilterKey !== filterKey) setCurrentPage(1);
+    const filterKey = `${activeCategory}|${appliedSearch}|${activePlatform}|${activeSort}`;
+    const filterChanged = globalPrevFilterKey !== filterKey;
     globalPrevFilterKey = filterKey;
 
     setLoadingApps(true);
     setAppsError(false);
 
+    // 换筛选条件时页码回到第 1 页，但必须和“换成新列表”在同一次渲染里更新：
+    // 若条件一变就单独 setCurrentPage(1)，旧分类的数据会先按第 1 页重排一次，
+    // 等接口回来又重排一次，卡片会连着跳两下
     // 有缓存时静默刷新：不显示骨架/遮罩，也不禁用点击，避免返回首页时"白屏+点不了"
     const cached = globalAppsCache[cacheKey];
     if (cached) {
         setApps(cached);
+        if (filterChanged) setCurrentPage(1);
         setIsFirstLoad(false);
     }
 
@@ -360,18 +434,19 @@ const Home: React.FC = () => {
       .then(res => {
           if (controller.signal.aborted) return;
           setApps(res.data);
-          setCurrentPage(page => Math.min(page, Math.max(1, Math.ceil(res.data.length / ITEMS_PER_PAGE))));
-          globalAppsCache[cacheKey] = res.data;
-          try {
-            sessionStorage.setItem('yysc_apps_cache', JSON.stringify(globalAppsCache));
-          } catch (e) {
-            // Ignore storage errors
+          if (filterChanged) {
+              setCurrentPage(1);
+          } else {
+              setCurrentPage(page => Math.min(page, Math.max(1, Math.ceil(res.data.length / ITEMS_PER_PAGE))));
           }
+          rememberAppsCache(cacheKey, res.data, Boolean(appliedSearch));
+          // 搜索请求不写 sessionStorage，只有常规筛选才持久化，且只写最近几条
+          if (!appliedSearch) persistAppsCache();
       })
       .catch(err => {
         if (controller.signal.aborted) return;
         console.error(err);
-        if (!cached) {
+        if (!cached?.length) {
           setApps([]);
           setAppsError(true);
         }
@@ -383,31 +458,56 @@ const Home: React.FC = () => {
       });
 
     return () => controller.abort();
-  }, [activeCategory, searchTerm, activePlatform, activeSort, catalogRevision, appsRetry]);
+  }, [activeCategory, appliedSearch, activePlatform, activeSort, catalogRevision, appsRetry]);
 
-  // Check if notices need scrolling
+  // Check if notices need scrolling：resize 时合到一帧里量一次，避免拖动窗口反复布局
   useEffect(() => {
+    let frame = 0;
     const checkScroll = () => {
-        if (noticeContainerRef.current && noticeContentRef.current) {
-            const containerWidth = noticeContainerRef.current.clientWidth;
-            const contentWidth = noticeContentRef.current.scrollWidth;
-            setShouldScroll(contentWidth > containerWidth);
-        }
+        if (frame) return;
+        frame = requestAnimationFrame(() => {
+            frame = 0;
+            if (noticeContainerRef.current && noticeContentRef.current) {
+                const containerWidth = noticeContainerRef.current.clientWidth;
+                const contentWidth = noticeContentRef.current.scrollWidth;
+                setShouldScroll(contentWidth > containerWidth);
+            }
+        });
     };
-    
     checkScroll();
-    window.addEventListener('resize', checkScroll);
-    return () => window.removeEventListener('resize', checkScroll);
+    window.addEventListener('resize', checkScroll, { passive: true });
+    return () => {
+        if (frame) cancelAnimationFrame(frame);
+        window.removeEventListener('resize', checkScroll);
+    };
   }, [notices]);
 
-  // Auto-rotate banner
   useEffect(() => {
-    if (banners.length <= 1) return;
+    if (!bannersEnabled) return;
+    // Fetch Banners
+    axios.get(`${API_URL}/banners`)
+      .then(res => {
+        setBanners(res.data);
+        globalBannersCache = res.data;
+        try { sessionStorage.setItem('yysc_banners_cache', JSON.stringify(res.data)); } catch (e) { /* ignore */ }
+      })
+      .catch(err => console.error(err))
+      .finally(() => {
+        globalBannersLoaded = true;
+        setBannersLoaded(true);
+      });
+  }, [bannersEnabled, catalogRevision]);
+
+  // Auto-rotate banner：只在首页且页面可见时轮播；被详情页 / 后台盖住时停掉，
+  // 否则首页在底下每隔 5 秒重渲染并播放一次轮播动画，会周期性拖卡前台和后台
+  useEffect(() => {
+    if (!bannersEnabled || banners.length <= 1 || pathname !== '/') return;
     const timer = setInterval(() => {
+      if (document.hidden) return;
       paginate(1);
     }, 5000);
     return () => clearInterval(timer);
-  }, [banners.length]);
+  }, [bannersEnabled, banners.length, pathname]);
 
   const paginate = (newDirection: number) => {
     // Functional updates prevent the auto-rotate timer from reusing a stale page.
@@ -508,7 +608,7 @@ const Home: React.FC = () => {
                   onClick={() => setActiveCategory('全部')}
                   aria-pressed={activeCategory === '全部'}
                   title={sidebarCollapsed ? '全部应用' : undefined}
-                  className={`relative isolate flex w-full items-center gap-3 rounded-xl px-4 py-3 text-left font-medium transition-colors ${activeCategory === '全部' ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
+                  className={`relative isolate flex w-full items-center gap-3 rounded-xl py-3 text-left font-medium transition-colors ${sidebarCollapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : 'px-4'} ${activeCategory === '全部' ? 'text-white' : 'text-gray-600 hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700'}`}
               >
                   {activeCategory === '全部' && <motion.span layoutId="desktop-category-active" className="absolute inset-0 -z-10 rounded-xl bg-primary shadow-soft" transition={{ type: 'spring', stiffness: 380, damping: 28 }} />}
                   <Monitor className="h-5 w-5 shrink-0" />
@@ -528,21 +628,21 @@ const Home: React.FC = () => {
           </nav>
 
           <div className="mt-6 space-y-2 border-t border-gray-100 pt-5 dark:border-gray-700">
-              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setIsDark(!isDark)} title={sidebarCollapsed ? (isDark ? '切换亮色' : '切换深色') : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setIsDark(!isDark)} title={sidebarCollapsed ? (isDark ? '切换亮色' : '切换深色') : undefined} className={`flex w-full items-center gap-3 overflow-hidden rounded-xl text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60 ${sidebarCollapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : 'px-4 py-2.5'}`}>
                   {isDark ? <Sun className="h-5 w-5 shrink-0" /> : <Moon className="h-5 w-5 shrink-0" />}
                   <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>{isDark ? '切换亮色' : '切换深色'}</span>
               </motion.button>
-              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowSubmission(true)} title={sidebarCollapsed ? '应用投稿' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowSubmission(true)} title={sidebarCollapsed ? '应用投稿' : undefined} className={`flex w-full items-center gap-3 overflow-hidden rounded-xl text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60 ${sidebarCollapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : 'px-4 py-2.5'}`}>
                   <Upload className="h-5 w-5 shrink-0" />
                   <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>应用投稿</span>
               </motion.button>
               {siteSettings.showAdminLink !== false && adminRoute && (
-                <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => navigate(adminRoute)} title={sidebarCollapsed ? '管理后台' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+                <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => navigate(adminRoute)} title={sidebarCollapsed ? '管理后台' : undefined} className={`flex w-full items-center gap-3 overflow-hidden rounded-xl text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60 ${sidebarCollapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : 'px-4 py-2.5'}`}>
                     <Settings className="h-5 w-5 shrink-0" />
                     <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>管理后台</span>
                 </motion.button>
               )}
-              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowAbout(true)} title={sidebarCollapsed ? '关于我们' : undefined} className="flex w-full items-center gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60">
+              <motion.button type="button" whileHover={{ x: sidebarCollapsed ? 0 : 3 }} whileTap={{ scale: 0.98 }} onClick={() => setShowAbout(true)} title={sidebarCollapsed ? '关于我们' : undefined} className={`flex w-full items-center gap-3 overflow-hidden rounded-xl text-gray-600 transition-colors hover:bg-gray-50 hover:text-primary dark:text-gray-400 dark:hover:bg-gray-700/60 ${sidebarCollapsed ? 'mx-auto h-11 w-11 flex-none justify-center p-0' : 'px-4 py-2.5'}`}>
                   <Info className="h-5 w-5 shrink-0" />
                   <span className={`font-medium ${labelClass(sidebarCollapsed)}`}>关于我们</span>
               </motion.button>
@@ -570,7 +670,7 @@ const Home: React.FC = () => {
 
       {/* Banner Area (Carousel) */}
       <AnimatePresence initial={false}>
-      {siteSettings.showBanners !== false && (!bannersLoaded || banners.length > 0) && (
+      {bannersEnabled && (!bannersLoaded || banners.length > 0) && (
       <motion.div
         key="banner-area"
         initial={{ opacity: 0, height: 0 }}
@@ -740,56 +840,62 @@ const Home: React.FC = () => {
           </div>
           
           <motion.div
-            className="grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
-            animate={{ opacity: loadingApps && !isFirstLoad ? 0.68 : 1 }}
+            className="relative grid grid-cols-2 gap-3 md:gap-5 lg:grid-cols-3 xl:grid-cols-4 2xl:grid-cols-5"
+            // 只有真的在等新数据（这个筛选没有缓存）时才压暗；命中缓存的静默刷新列表立刻可看，不该变淡
+            animate={{ opacity: loadingApps && !isFirstLoad && !hasCache ? 0.68 : 1 }}
             transition={{ duration: 0.18, ease: 'easeOut' }}
           >
-            <AnimatePresence initial={false} mode="popLayout">
-              {loadingApps && isFirstLoad && apps.length === 0 ? (
-                Array.from({ length: ITEMS_PER_PAGE }).map((_, i) => (
-                  <motion.div
-                    key={`skeleton-${i}`}
-                    layout
-                    exit={{ opacity: 0, scale: 0.98, transition: { duration: 0.16 } }}
-                  >
-                    <AppCardSkeleton />
-                  </motion.div>
-                ))
-              ) : apps.length > 0 ? (
-                displayedApps.map((app, index) => {
+            {/* 只有卡片参与 popLayout。占位、空结果和错误提示始终撑开网格，避免刷新时页脚上移。 */}
+            {apps.length > 0 ? (
+              <AnimatePresence mode="popLayout">
+                {displayedApps.map((app, index) => {
                   if (!app) return null;
                   return (
                     <motion.div
                       key={app.id || index}
                       layout
-                      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.97, filter: 'blur(6px)' }}
-                      animate={{ opacity: 1, y: 0, scale: 1, filter: 'blur(0px)' }}
-                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98, filter: 'blur(4px)', transition: { duration: 0.14, delay: 0 } }}
-                      transition={reduceMotion ? { duration: 0.01 } : { type: 'spring', stiffness: 330, damping: 23, delay: Math.min(index, 8) * 0.028 }}
+                      // 进场/退场只动透明度和位移，不做 blur 滤镜：卡片移动时 blur 每帧都要重绘，
+                      // 实测切分类的过程中会掉帧，看上去就是卡片挪到一半"顿一下"
+                      initial={reduceMotion ? { opacity: 0 } : { opacity: 0, y: 18, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={reduceMotion ? { opacity: 0 } : { opacity: 0, y: -8, scale: 0.98, transition: { duration: 0.14, delay: 0 } }}
+                      transition={reduceMotion ? { duration: 0.01 } : {
+                        type: 'spring', stiffness: 330, damping: 23, delay: Math.min(index, 8) * 0.028,
+                        // 换位只由这一层负责（卡片内层不再挂 layout），用接近临界阻尼的弹簧、且不延迟：
+                        // 两层各自做布局动画会叠成"先窜出去再慢慢挪"的两段跳，且欠阻尼会过冲回弹
+                        layout: { type: 'spring', stiffness: 380, damping: 40 },
+                      }}
                     >
                       <AppCard app={app} />
                     </motion.div>
                   );
-                })
-              ) : appsError ? (
-                <div key="apps-error" className="surface-panel col-span-full flex flex-col items-center gap-3 px-6 py-12 text-center" role="status">
-                  <p className="font-medium text-gray-600 dark:text-gray-300">应用列表加载失败</p>
-                  <button type="button" className="text-sm font-semibold text-primary" onClick={() => setAppsRetry(count => count + 1)}>重新加载</button>
-                </div>
-              ) : !loadingApps ? (
-                <motion.div
-                  key="empty-apps"
-                  className="surface-panel col-span-full flex flex-col items-center px-6 py-12 text-center"
-                  initial={{ opacity: 0, y: 8 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0 }}
-                >
-                  <Search className="mb-3 h-6 w-6 text-gray-400" />
-                  <p className="font-medium text-gray-600 dark:text-gray-300">没有找到相关应用</p>
-                  <p className="mt-1 text-sm text-gray-400">试试其他关键词或分类</p>
-                </motion.div>
-              ) : null}
-            </AnimatePresence>
+                })}
+              </AnimatePresence>
+            ) : loadingApps && isFirstLoad ? (
+              Array.from({ length: ITEMS_PER_PAGE }, (_, i) => <AppCardSkeleton key={i} />)
+            ) : appsError ? (
+              <div className="surface-panel col-span-full flex flex-col items-center gap-3 px-6 py-12 text-center" role="status">
+                <p className="font-medium text-gray-600 dark:text-gray-300">应用列表加载失败</p>
+                <button type="button" className="text-sm font-semibold text-primary" onClick={() => setAppsRetry(count => count + 1)}>重新加载</button>
+              </div>
+            ) : (
+              <div className="surface-panel col-span-full flex flex-col items-center px-6 py-12 text-center" role="status" aria-busy={loadingApps}>
+                {loadingApps ? (
+                  <>
+                    <span className="sr-only">正在加载应用</span>
+                    <Skeleton variant="circular" className="mb-3 h-6 w-6" />
+                    <Skeleton className="h-6 w-32" />
+                    <Skeleton className="mt-1 h-5 w-40" />
+                  </>
+                ) : (
+                  <>
+                    <Search className="mb-3 h-6 w-6 text-gray-400" />
+                    <p className="font-medium text-gray-600 dark:text-gray-300">没有找到相关应用</p>
+                    <p className="mt-1 text-sm text-gray-400">试试其他关键词或分类</p>
+                  </>
+                )}
+              </div>
+            )}
           </motion.div>
 
           {/* 滚动加载的触底提示 */}

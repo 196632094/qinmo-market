@@ -6,6 +6,7 @@ import { Category, type Platform } from '../types';
 import { getApiUrl } from '../utils/api';
 import { detectPlatformFromName, PACKAGE_ACCEPT } from '../utils/platforms';
 import PlatformPicker from './PlatformPicker';
+import CategoryPicker from './CategoryPicker';
 import { useToast } from './Toast';
 
 interface SubmissionModalProps {
@@ -86,8 +87,8 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
 
   const handleSubmit = async (event: React.FormEvent) => {
     event.preventDefault();
-    if (!icon || !packageFile) {
-      showToast('请上传应用图标和安装包', 'error');
+    if (!packageFile) {
+      showToast('请上传安装包', 'error');
       return;
     }
     if (screenshots.length > 5) {
@@ -99,7 +100,7 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
     setProgress(0);
     const data = new FormData();
     Object.entries(form).forEach(([key, value]) => data.append(key, value));
-    data.append('icon', icon);
+    if (icon) data.append('icon', icon);
     data.append('apk', packageFile);
     screenshots.forEach(file => data.append('screenshots', file));
 
@@ -153,17 +154,22 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
               <fieldset className="space-y-4">
                 <legend className="mb-3 text-sm font-bold text-gray-900 dark:text-white">基本信息</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">应用名称 <span className="text-red-500">*</span>
-                    <input className={`${INPUT_CLASS} mt-1.5`} required maxLength={60} value={form.name} onChange={event => update('name', event.target.value)} placeholder="例如：桌面工具箱" />
+                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">应用名称
+                    <input className={`${INPUT_CLASS} mt-1.5`} maxLength={60} value={form.name} onChange={event => update('name', event.target.value)} />
                   </label>
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300">开发者
                     <input className={`${INPUT_CLASS} mt-1.5`} maxLength={60} value={form.developer} onChange={event => update('developer', event.target.value)} placeholder="个人或团队名称" />
                   </label>
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">分类
-                    <select className={`${INPUT_CLASS} mt-1.5`} value={form.category} onChange={event => update('category', event.target.value)}>
-                      {categories.filter(item => item.name !== '全部').map(item => <option key={item.id} value={item.name}>{item.name}</option>)}
-                    </select>
-                  </label>
+                  <div className="min-w-0">
+                    <span className="block text-sm font-medium text-gray-700 dark:text-gray-300">分类</span>
+                    <CategoryPicker
+                      categories={categories.filter(item => item.name !== '全部')}
+                      value={form.category}
+                      onChange={name => update('category', name)}
+                      className={`${INPUT_CLASS} mt-1.5`}
+                      ariaLabel="应用分类"
+                    />
+                  </div>
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300 sm:col-span-2">运行平台
                     <PlatformPicker
                       value={form.platform as Platform}
@@ -172,15 +178,15 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
                       ariaLabel="运行平台"
                     />
                   </label>
-                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">版本号 <span className="text-red-500">*</span>
-                    <input className={`${INPUT_CLASS} mt-1.5`} required maxLength={30} value={form.version} onChange={event => update('version', event.target.value)} placeholder="例如：2.4.0" />
+                  <label className="text-sm font-medium text-gray-700 dark:text-gray-300">版本号
+                    <input className={`${INPUT_CLASS} mt-1.5`} maxLength={30} value={form.version} onChange={event => update('version', event.target.value)} placeholder="例如：2.4.0" />
                   </label>
                   <label className="text-sm font-medium text-gray-700 dark:text-gray-300">安装包大小
                     <input className={`${INPUT_CLASS} mt-1.5`} maxLength={30} value={form.size} onChange={event => update('size', event.target.value)} placeholder="例如：28.6 MB" />
                   </label>
                 </div>
-                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">应用介绍 <span className="text-red-500">*</span>
-                  <textarea className={`${INPUT_CLASS} mt-1.5 min-h-24 resize-y leading-relaxed`} required maxLength={1200} value={form.description} onChange={event => update('description', event.target.value)} placeholder="介绍主要功能、适用场景和注意事项" />
+                <label className="block text-sm font-medium text-gray-700 dark:text-gray-300">应用介绍
+                  <textarea className={`${INPUT_CLASS} mt-1.5 min-h-24 resize-y leading-relaxed`} maxLength={1200} value={form.description} onChange={event => update('description', event.target.value)} placeholder="介绍主要功能、适用场景和注意事项" />
                   <span className="mt-1 block text-right text-xs font-normal text-gray-400">{form.description.length} / 1200</span>
                 </label>
               </fieldset>
@@ -189,7 +195,7 @@ const SubmissionModal: React.FC<SubmissionModalProps> = ({ open, onClose, catego
                 <legend className="mb-4 pt-1 text-sm font-bold text-gray-900 dark:text-white">文件与预览</legend>
                 <div className="grid gap-4 sm:grid-cols-2">
                   <div>
-                    <span className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">应用图标 <span className="text-red-500">*</span></span>
+                    <span className="mb-1.5 block text-sm font-medium text-gray-700 dark:text-gray-300">应用图标</span>
                     <input id={`${uid}-icon`} type="file" accept="image/*" className="sr-only" onChange={event => setIcon(event.target.files?.[0] || null)} />
                     <label htmlFor={`${uid}-icon`} className="flex min-h-32 cursor-pointer items-center gap-4 rounded-2xl border border-dashed border-gray-300 bg-gray-50 p-4 transition-colors hover:border-primary/50 hover:bg-primary/5 dark:border-gray-600 dark:bg-gray-800">
                       {iconPreview ? <img src={iconPreview} alt="待上传图标预览" className="h-16 w-16 rounded-2xl object-cover shadow-soft" /> : <span className="flex h-14 w-14 items-center justify-center rounded-2xl bg-primary/10 text-primary"><ImageIcon className="h-6 w-6" /></span>}
